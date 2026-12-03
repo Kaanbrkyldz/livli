@@ -26,7 +26,9 @@ sealed class LivelyProps
         {
             try
             {
-                if (File.Exists(file) && JsonNode.Parse(File.ReadAllText(file)) is JsonObject root) return new(source, root, save);
+                // Lively's own parser is lenient and some wallpapers ship trailing commas or /* comments */.
+                var options = new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
+                if (File.Exists(file) && JsonNode.Parse(File.ReadAllText(file), documentOptions: options) is JsonObject root) return new(source, root, save);
             }
             catch (JsonException) { } // corrupt saved copy: fall back to the wallpaper's defaults
         }
@@ -62,6 +64,14 @@ sealed class LivelyProps
         $"window.livelyPropertyListener && livelyPropertyListener({JsonSerializer.Serialize(name)}, true);";
 }
 
+sealed class WheelSafeTrackBar : TrackBar
+{
+    protected override void WndProc(ref Message m)
+    {
+        if (!Theme.ForwardWheel(this, m)) base.WndProc(ref m);
+    }
+}
+
 // Settings panel built from LivelyProperties.json, like Lively's customize panel.
 sealed class PropsPanel : UserControl
 {
@@ -74,11 +84,11 @@ sealed class PropsPanel : UserControl
         foreach (var (name, node) in props.Root)
         {
             if (node is not JsonObject p) continue;
-            var label = (string?)p["text"] ?? name;
+            var label = L.Prop((string?)p["text"] ?? name);
             var value = p["value"];
             if ((string?)p["type"] == "label") // Lively uses labels as section headings
             {
-                var heading = new Label { Text = (string?)value ?? "", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, 12, 0, 4) };
+                var heading = new Label { Text = L.Prop((string?)value ?? ""), AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, 12, 0, 4) };
                 grid.Controls.Add(heading);
                 grid.SetColumnSpan(heading, 2);
                 continue;
@@ -89,7 +99,7 @@ sealed class PropsPanel : UserControl
             {
                 "checkbox" => Checkbox(label, (bool?)value ?? false, Change),
                 "slider" => Slider(p, Change),
-                "dropdown" => Combo(p["items"]!.AsArray().Select(i => (string?)i ?? "").ToArray(), (int?)value ?? 0, i => Change(i)),
+                "dropdown" => Combo(p["items"]!.AsArray().Select(i => L.Prop((string?)i ?? "")).ToArray(), (int?)value ?? 0, i => Change(i)),
                 "folderDropdown" => FolderCombo(props.Folder, p, Change),
                 "color" => ColorButton((string?)value ?? "#000000", Change),
                 "textbox" => TextInput((string?)value ?? "", Change),
@@ -102,7 +112,7 @@ sealed class PropsPanel : UserControl
             grid.Controls.Add(control);
         }
 
-        var resetButton = new Button { Text = "Varsayılana dön", Dock = DockStyle.Bottom, Height = 32 };
+        var resetButton = new Button { Text = L.T("Varsayılana dön", "Reset to defaults"), Dock = DockStyle.Bottom, Height = 32 };
         resetButton.Click += (_, _) => BeginInvoke(reset); // reset rebuilds this panel: let the click finish first
         Controls.Add(grid);
         Controls.Add(resetButton);
@@ -120,7 +130,7 @@ sealed class PropsPanel : UserControl
         double min = (double?)p["min"] ?? 0, max = (double?)p["max"] ?? 100, step = (double?)p["step"] ?? 1;
         bool whole = min % 1 == 0 && step % 1 == 0;
         var value = (double?)p["value"] ?? min;
-        var bar = new TrackBar { Minimum = 0, Maximum = (int)Math.Round((max - min) / step), TickStyle = TickStyle.None, Width = 130, AutoSize = false, Height = 26 };
+        var bar = new WheelSafeTrackBar { Minimum = 0, Maximum = (int)Math.Round((max - min) / step), TickStyle = TickStyle.None, Width = 130, AutoSize = false, Height = 26 };
         bar.Value = Math.Clamp((int)Math.Round((value - min) / step), bar.Minimum, bar.Maximum);
         var text = new Label { AutoSize = true, Text = value.ToString(), Anchor = AnchorStyles.Left };
         bar.ValueChanged += (_, _) =>
@@ -137,7 +147,7 @@ sealed class PropsPanel : UserControl
 
     static ComboBox Combo(string[] items, int selected, Action<int> change)
     {
-        var c = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+        var c = new DarkCombo();
         c.Items.AddRange(items);
         if (selected >= 0 && selected < items.Length) c.SelectedIndex = selected;
         c.SelectedIndexChanged += (_, _) => change(c.SelectedIndex);

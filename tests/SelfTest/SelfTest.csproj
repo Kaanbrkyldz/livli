@@ -10,5 +10,6 @@
   <ItemGroup>
     <Compile Include="../../AudioSpectrum.cs" />
     <Compile Include="../../Updater.cs" />
+    <Compile Include="../../Lang.cs" />
   </ItemGroup>
 </Project>

@@ -60,7 +60,8 @@ static class Updater
     public static async Task InstallAsync(Release r, IProgress<int> progress)
     {
         if (!string.IsNullOrEmpty(Assembly.GetExecutingAssembly().Location))
-            throw new InvalidOperationException("Güncelleme yalnızca GitHub'dan indirilen Livli.exe ile çalışır (bu bir geliştirici derlemesi).");
+            throw new InvalidOperationException(L.T("Güncelleme yalnızca GitHub'dan indirilen Livli.exe ile çalışır (bu bir geliştirici derlemesi).",
+                "Updating only works with the Livli.exe downloaded from GitHub (this is a developer build)."));
 
         var exe = Environment.ProcessPath!;
         var dir = Path.GetDirectoryName(exe)!;
@@ -82,12 +83,12 @@ static class Updater
                     progress.Report((int)(done * 100 / Math.Max(1, r.Size)));
                 }
             }
-            if (new FileInfo(tmp).Length != r.Size) throw new InvalidDataException("İndirilen dosya eksik.");
+            if (new FileInfo(tmp).Length != r.Size) throw new InvalidDataException(L.T("İndirilen dosya eksik.", "The download is incomplete."));
             if (r.Sha256 != null)
             {
                 await using var fs = File.OpenRead(tmp);
                 if (!Convert.ToHexString(await SHA256.HashDataAsync(fs)).Equals(r.Sha256, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("İndirilen dosya bozuk (SHA-256 tutmuyor).");
+                    throw new InvalidDataException(L.T("İndirilen dosya bozuk (SHA-256 tutmuyor).", "The download is corrupt (SHA-256 mismatch)."));
             }
 
             File.Delete(old);

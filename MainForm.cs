@@ -122,6 +122,23 @@ static class Theme
         }
     }
 
+    // Mouse wheel over a slider/dropdown scrolls the settings list instead of silently changing the value.
+    // Returns true when the wheel message was handled here.
+    public static bool ForwardWheel(Control c, Message m)
+    {
+        if (m.Msg != 0x020A) return false; // WM_MOUSEWHEEL
+        for (var p = c.Parent; p != null; p = p.Parent)
+        {
+            if (p is ScrollableControl { AutoScroll: true } s && s.VerticalScroll.Visible)
+            {
+                int delta = (short)(((long)m.WParam >> 16) & 0xFFFF);
+                s.AutoScrollPosition = new Point(0, -s.AutoScrollPosition.Y - delta / 2);
+                break;
+            }
+        }
+        return true;
+    }
+
     static void DarkScrollbars(Control c)
     {
         if (c.IsHandleCreated) Native.SetWindowTheme(c.Handle, "DarkMode_Explorer", null);
@@ -154,6 +171,51 @@ static class Theme
         public override Color MenuItemSelected => Hover;
         public override Color SeparatorDark => Line;
         public override Color SeparatorLight => Line;
+    }
+}
+
+// Dropdown drawn entirely by us: the stock one keeps a light-gray arrow button even in flat style.
+sealed class DarkCombo : ComboBox
+{
+    bool hover;
+
+    public DarkCombo()
+    {
+        DropDownStyle = ComboBoxStyle.DropDownList;
+        FlatStyle = FlatStyle.Flat;
+        DrawMode = DrawMode.OwnerDrawFixed;
+        ItemHeight = 24;
+        Width = 180;
+        Cursor = Cursors.Hand;
+        SetStyle(ControlStyles.OptimizedDoubleBuffer, true);
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnDropDownClosed(EventArgs e) { Invalidate(); base.OnDropDownClosed(e); }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (!DroppedDown && Theme.ForwardWheel(this, m)) return;
+        base.WndProc(ref m);
+        if (m.Msg == 0x000F) PaintBox(); // WM_PAINT: draw over the native box
+    }
+
+    void PaintBox()
+    {
+        using var g = Graphics.FromHwnd(Handle);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var r = ClientRectangle;
+        g.Clear(Parent?.BackColor ?? Theme.Surface);
+        using var shape = Theme.Round(new RectangleF(0.5f, 0.5f, r.Width - 1.5f, r.Height - 1.5f), 6);
+        using (var fill = new SolidBrush(hover || DroppedDown ? Theme.Hover : Theme.Raised)) g.FillPath(fill, shape);
+        using (var border = new Pen(DroppedDown || Focused ? Theme.Accent : hover ? Theme.Muted : Theme.Line, 1.2f)) g.DrawPath(border, shape);
+        TextRenderer.DrawText(g, Text, Font, new Rectangle(10, 0, r.Width - 38, r.Height), Enabled ? Theme.Text : Theme.Muted,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+        // Chevron.
+        float cx = r.Width - 17, cy = r.Height / 2f;
+        using var pen = new Pen(Theme.Muted, 1.6f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+        g.DrawLines(pen, new[] { new PointF(cx - 4, cy - 2), new PointF(cx, cy + 2), new PointF(cx + 4, cy - 2) });
     }
 }
 
@@ -223,13 +285,14 @@ sealed class WallpaperCard : Control
         {
             using var pen = new Pen(Theme.Accent, 2.5f);
             g.DrawPath(pen, shape);
-            // "AKTİF" pill on the thumbnail.
+            // "Active" pill on the thumbnail.
+            var active = L.T("AKTİF", "ACTIVE");
             using var pillFont = new Font(Theme.FontName, 7.5f, FontStyle.Bold);
-            var size = TextRenderer.MeasureText("AKTİF", pillFont);
+            var size = TextRenderer.MeasureText(active, pillFont);
             var pill = new RectangleF(10, 10, size.Width + 12, size.Height + 4);
             using var pillPath = Theme.Round(pill, pill.Height / 2);
             using (var pb = new SolidBrush(Theme.Accent)) g.FillPath(pb, pillPath);
-            TextRenderer.DrawText(g, "AKTİF", pillFont, Rectangle.Round(pill), Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            TextRenderer.DrawText(g, active, pillFont, Rectangle.Round(pill), Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
     }
 
@@ -267,8 +330,9 @@ sealed class MainForm : Form
     readonly Panel propsHost = new() { Dock = DockStyle.Fill };
     readonly Label count = new() { AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(0, 12, 28, 0) };
     readonly Label currentTitle = new() { Dock = DockStyle.Top, Height = 36, AutoEllipsis = true };
-    readonly ComboBox fps = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
-    readonly CheckBox muted = Check("Sesi kapat"), audio = Check("Müziğe tepki ver"), paused = Check("Duraklat"), autostart = Check("Windows ile başlat");
+    readonly DarkCombo fps = new() { Width = 160 }, language = new() { Width = 160 };
+    readonly CheckBox muted = Check(L.T("Sesi kapat", "Mute sound")), audio = Check(L.T("Müziğe tepki ver", "React to music")),
+        paused = Check(L.T("Duraklat", "Pause")), autostart = Check(L.T("Windows ile başlat", "Start with Windows"));
     readonly Button updateButton;
     string[] shownPaths = [];
     bool loading;
@@ -288,39 +352,39 @@ sealed class MainForm : Form
 
         // Header: title, count, add buttons.
         var header = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 66, Padding = new Padding(24, 16, 16, 0), BackColor = Theme.Bg, WrapContents = false };
-        header.Controls.Add(new Label { Text = "Kütüphane", Font = new Font(Theme.FontName, 17f, FontStyle.Bold), AutoSize = true, Margin = new Padding(0, 0, 10, 0) });
+        header.Controls.Add(new Label { Text = L.T("Kütüphane", "Library"), Font = new Font(Theme.FontName, 17f, FontStyle.Bold), AutoSize = true, Margin = new Padding(0, 0, 10, 0) });
         header.Controls.Add(count);
-        header.Controls.Add(Btn("+  Klasör ekle", AddFolder));
-        header.Controls.Add(Btn("+  HTML dosyası ekle", AddFile));
+        header.Controls.Add(Btn(L.T("+  Klasör ekle", "+  Add folder"), AddFolder));
+        header.Controls.Add(Btn(L.T("+  HTML dosyası ekle", "+  Add HTML file"), AddFile));
 
         // Right side: what's active, general settings, the wallpaper's own settings, update/quit.
         var side = new Panel { Dock = DockStyle.Right, Width = 380, BackColor = Theme.Surface, Padding = new Padding(22, 18, 12, 16) };
         var general = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(0, 4, 0, 12) };
-        general.Controls.Add(Caption("GENEL"));
-        var fpsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 6) };
-        fpsRow.Controls.Add(new Label { Text = "FPS sınırı", AutoSize = true, Margin = new Padding(0, 7, 14, 0) });
-        fps.Items.AddRange(["15", "30", "60 (sınırsız)"]);
-        fpsRow.Controls.Add(fps);
-        general.Controls.Add(fpsRow);
+        general.Controls.Add(Caption(L.T("GENEL", "GENERAL")));
+        fps.Items.AddRange(["15", "30", L.T("60 (sınırsız)", "60 (unlimited)")]);
+        language.Items.AddRange(["Türkçe", "English"]);
+        general.Controls.Add(Row(L.T("FPS sınırı", "FPS limit"), fps));
+        general.Controls.Add(Row(L.T("Dil", "Language"), language));
         general.Controls.AddRange([muted, audio, paused, autostart]);
 
         var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(0, 12, 0, 0) };
         updateButton = Btn("", () => _ = UpdateClickedAsync());
         bottom.Controls.Add(updateButton);
-        bottom.Controls.Add(Btn("Livli'den çık", app.Quit));
+        bottom.Controls.Add(Btn(L.T("Livli'den çık", "Quit Livli"), app.Quit));
         bottom.Controls.Add(new Label
         {
-            Text = $"{Updater.CurrentText}  ·  Pencereyi kapatınca duvar kağıdı arka planda çalışmaya devam eder.",
+            Text = $"{Updater.CurrentText}  ·  " + L.T("Pencereyi kapatınca duvar kağıdı arka planda çalışmaya devam eder.",
+                "Closing this window keeps the wallpaper running in the background."),
             ForeColor = Theme.Muted, AutoSize = true, MaximumSize = new Size(340, 0), Margin = new Padding(0, 10, 0, 0),
         });
 
         side.Controls.Add(propsHost);
-        side.Controls.Add(Caption("DUVAR KAĞIDI AYARLARI", DockStyle.Top));
+        side.Controls.Add(Caption(L.T("DUVAR KAĞIDI AYARLARI", "WALLPAPER SETTINGS"), DockStyle.Top));
         side.Controls.Add(Separator());
         side.Controls.Add(general);
         side.Controls.Add(Separator());
         side.Controls.Add(currentTitle);
-        side.Controls.Add(Caption("ŞU AN", DockStyle.Top));
+        side.Controls.Add(Caption(L.T("ŞU AN", "NOW PLAYING"), DockStyle.Top));
         side.Controls.Add(Separator(DockStyle.Bottom));
         side.Controls.Add(bottom);
 
@@ -333,6 +397,7 @@ sealed class MainForm : Form
         audio.CheckedChanged += (_, _) => { if (!loading) app.SetAudio(audio.Checked); };
         paused.CheckedChanged += (_, _) => { if (!loading) app.SetUserPaused(paused.Checked); };
         autostart.CheckedChanged += (_, _) => { if (!loading) Autostart.Set(autostart.Checked); };
+        language.SelectedIndexChanged += (_, _) => { if (!loading) app.SetLanguage(language.SelectedIndex == 1 ? "en" : "tr"); };
 
         RefreshUpdate();
         RefreshAll();
@@ -354,6 +419,7 @@ sealed class MainForm : Form
         audio.Checked = s.Audio;
         paused.Checked = app.UserPaused;
         autostart.Checked = Autostart.IsOn;
+        language.SelectedIndex = L.English ? 1 : 0;
         loading = false;
         RefreshLibrary();
         RefreshProps();
@@ -362,7 +428,7 @@ sealed class MainForm : Form
     public void RefreshUpdate()
     {
         bool available = app.AvailableUpdate != null;
-        updateButton.Text = app.AvailableUpdate is { } u ? $"Güncelle ({u.Tag})" : "Güncellemeleri denetle";
+        updateButton.Text = app.AvailableUpdate is { } u ? L.T($"Güncelle ({u.Tag})", $"Update ({u.Tag})") : L.T("Güncellemeleri denetle", "Check for updates");
         updateButton.Tag = available ? "primary" : null;
         Theme.Apply(updateButton.Parent ?? updateButton);
     }
@@ -375,15 +441,15 @@ sealed class MainForm : Form
         {
             if (app.AvailableUpdate is not { } update)
             {
-                updateButton.Text = "Denetleniyor...";
+                updateButton.Text = L.T("Denetleniyor...", "Checking...");
                 app.AvailableUpdate = await Updater.CheckAsync();
                 if (app.AvailableUpdate == null)
-                    MessageBox.Show(this, $"Livli güncel ({Updater.CurrentText}).", "Livli", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show(this, L.T($"Livli güncel ({Updater.CurrentText}).", $"Livli is up to date ({Updater.CurrentText})."), "Livli", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             else
             {
-                updateButton.Text = "İndiriliyor...";
-                await Updater.InstallAsync(update, new Progress<int>(p => updateButton.Text = $"İndiriliyor %{p}"));
+                updateButton.Text = L.T("İndiriliyor...", "Downloading...");
+                await Updater.InstallAsync(update, new Progress<int>(p => updateButton.Text = L.T($"İndiriliyor %{p}", $"Downloading {p}%")));
                 app.Quit(); // the new version is starting
                 return;
             }
@@ -391,7 +457,7 @@ sealed class MainForm : Form
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or IOException
                                       or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
         {
-            MessageBox.Show(this, "Güncelleme yapılamadı: " + e.Message, "Livli", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            MessageBox.Show(this, L.T("Güncelleme yapılamadı: ", "Update failed: ") + e.Message, "Livli", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
         updateButton.Enabled = true;
         RefreshUpdate();
@@ -413,16 +479,16 @@ sealed class MainForm : Form
             DisposeChildren(grid);
             foreach (var item in items) grid.Controls.Add(Card(item));
             if (items.Count == 0)
-                grid.Controls.Add(new Label { Text = "Henüz duvar kağıdı yok. Yukarıdan bir klasör ya da HTML dosyası ekle.", ForeColor = Theme.Muted, AutoSize = true, Margin = new Padding(8) });
+                grid.Controls.Add(new Label { Text = L.T("Henüz duvar kağıdı yok. Yukarıdan bir klasör ya da HTML dosyası ekle.", "No wallpapers yet. Add a folder or an HTML file above."), ForeColor = Theme.Muted, AutoSize = true, Margin = new Padding(8) });
             grid.ResumeLayout();
         }
-        count.Text = $"{items.Count} duvar kağıdı";
+        count.Text = L.T($"{items.Count} duvar kağıdı", $"{items.Count} wallpapers");
 
         var current = items.FirstOrDefault(i => SamePath(i.Path, app.Settings.Source));
         currentTitle.Text = current?.Title ?? app.Settings.Source switch
         {
-            null => "Duvar kağıdı seçilmedi",
-            { } src when !Directory.Exists(src) && !File.Exists(src) && !src.StartsWith("http") => "Seçili duvar kağıdı bulunamadı",
+            null => L.T("Duvar kağıdı seçilmedi", "No wallpaper selected"),
+            { } src when !Directory.Exists(src) && !File.Exists(src) && !src.StartsWith("http") => L.T("Seçili duvar kağıdı bulunamadı", "Selected wallpaper not found"),
             { } src => Path.GetFileName(src),
         };
     }
@@ -432,7 +498,7 @@ sealed class MainForm : Form
         DisposeChildren(propsHost);
         Control content = app.Props is { } props
             ? new PropsPanel(props, app.SendToPages, () => { app.ResetProps(); RefreshProps(); }) { Dock = DockStyle.Fill }
-            : new Label { Text = "Bu duvar kağıdının ayarı yok.", ForeColor = Theme.Muted, Dock = DockStyle.Top, Height = 30 };
+            : new Label { Text = L.T("Bu duvar kağıdının ayarı yok.", "This wallpaper has no settings."), ForeColor = Theme.Muted, Dock = DockStyle.Top, Height = 30 };
         propsHost.Controls.Add(content);
         Theme.Apply(propsHost);
     }
@@ -442,22 +508,22 @@ sealed class MainForm : Form
         var card = new WallpaperCard(item, SamePath(item.Path, app.Settings.Source));
         card.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) app.SetSource(item.Path); };
         var menu = new ContextMenuStrip { Renderer = Theme.MenuRenderer, ForeColor = Theme.Text, ShowImageMargin = false };
-        menu.Items.Add("Klasörünü aç", null, (_, _) =>
+        menu.Items.Add(L.T("Klasörünü aç", "Open folder"), null, (_, _) =>
             System.Diagnostics.Process.Start("explorer.exe", Directory.Exists(item.Path) ? $"\"{item.Path}\"" : $"/select,\"{item.Path}\""));
-        if (item.UserAdded) menu.Items.Add("Listeden kaldır", null, (_, _) => app.RemoveFromLibrary(item.Path));
+        if (item.UserAdded) menu.Items.Add(L.T("Listeden kaldır", "Remove from list"), null, (_, _) => app.RemoveFromLibrary(item.Path));
         card.ContextMenuStrip = menu;
         return card;
     }
 
     void AddFolder()
     {
-        using var d = new FolderBrowserDialog { Description = "Duvar kağıdı klasörünü seç (içinde index.html ya da LivelyInfo.json olan)" };
+        using var d = new FolderBrowserDialog { Description = L.T("Duvar kağıdı klasörünü seç (içinde index.html ya da LivelyInfo.json olan)", "Pick a wallpaper folder (one with index.html or LivelyInfo.json)") };
         if (d.ShowDialog(this) == DialogResult.OK) app.AddToLibrary(d.SelectedPath);
     }
 
     void AddFile()
     {
-        using var d = new OpenFileDialog { Filter = "Web sayfası|*.html;*.htm" };
+        using var d = new OpenFileDialog { Filter = L.T("Web sayfası", "Web page") + "|*.html;*.htm" };
         if (d.ShowDialog(this) == DialogResult.OK) app.AddToLibrary(d.FileName);
     }
 
@@ -478,6 +544,14 @@ sealed class MainForm : Form
     static void DisposeChildren(Control parent)
     {
         foreach (var c in parent.Controls.Cast<Control>().ToList()) c.Dispose();
+    }
+
+    static Control Row(string label, Control input)
+    {
+        var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 6) };
+        row.Controls.Add(new Label { Text = label, AutoSize = false, Width = 90, Height = 28, TextAlign = ContentAlignment.MiddleLeft, Margin = new Padding(0, 0, 8, 0) });
+        row.Controls.Add(input);
+        return row;
     }
 
     static CheckBox Check(string text) => new() { Text = text, AutoSize = true, Margin = new Padding(0, 5, 0, 5) };

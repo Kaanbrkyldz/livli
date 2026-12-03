@@ -43,6 +43,14 @@ Check(Rel("v2.0.0", digest: "null") is { Sha256: null }, "missing digest is allo
 Check(Rel("latest") == null, "non-version tag is ignored");
 Console.WriteLine("ok: updater version checks");
 
+// Lang: the table builds (no duplicate keys) and switches with the language.
+Check(L.Prop("Keep original") == "Orijinali koru" && L.Prop("keep original") == "Orijinali koru", "Turkish lookup, case-insensitive");
+Check(L.Prop("Arial") == "Arial", "unknown labels stay as written");
+L.English = true;
+Check(L.Prop("Keep original") == "Keep original" && L.T("Çıkış", "Quit") == "Quit", "English shows originals");
+L.English = false;
+Console.WriteLine("ok: language table");
+
 static void Check(bool ok, string message)
 {
     if (!ok) { Console.Error.WriteLine("FAIL: " + message); Environment.Exit(1); }

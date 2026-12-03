@@ -34,7 +34,7 @@ static class Program
     }
 }
 
-record Settings(string? Source = null, int Fps = 30, bool Muted = true, bool Audio = true, string[]? Library = null)
+record Settings(string? Source = null, int Fps = 30, bool Muted = true, bool Audio = true, string[]? Library = null, string Language = "tr")
 {
     static readonly string FilePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Livli", "settings.json");
@@ -129,6 +129,7 @@ sealed class WallpaperApp : ApplicationContext
             settings = settings with { Source = source };
             settings.Save();
         }
+        L.English = settings.Language == "en";
         props = LivelyProps.Load(settings.Source);
         tray = new NotifyIcon { Icon = AppIcon, Text = "Livli", Visible = true, ContextMenuStrip = new() };
         tray.ContextMenuStrip.Opening += (_, e) => { FillMenu(tray.ContextMenuStrip); e.Cancel = false; };
@@ -159,7 +160,8 @@ sealed class WallpaperApp : ApplicationContext
         if (AvailableUpdate is not { } u) return;
         main?.RefreshUpdate();
         tray.BalloonTipClicked += (_, _) => ShowMain();
-        tray.ShowBalloonTip(8000, "Livli güncellemesi var", $"{u.Tag} hazır. Yüklemek için tıkla.", ToolTipIcon.Info);
+        tray.ShowBalloonTip(8000, L.T("Livli güncellemesi var", "Livli update available"),
+            L.T($"{u.Tag} hazır. Yüklemek için tıkla.", $"{u.Tag} is ready. Click to install."), ToolTipIcon.Info);
     }
 
     async Task StartAsync()
@@ -200,7 +202,7 @@ sealed class WallpaperApp : ApplicationContext
         }
         catch (Exception ex)
         {
-            tray.ShowBalloonTip(5000, "Livli", "Başlatılamadı: " + ex.Message, ToolTipIcon.Error);
+            tray.ShowBalloonTip(5000, "Livli", L.T("Başlatılamadı: ", "Could not start: ") + ex.Message, ToolTipIcon.Error);
         }
         finally { starting = false; }
     }
@@ -308,13 +310,14 @@ sealed class WallpaperApp : ApplicationContext
         var src = settings.Source;
         if (string.IsNullOrWhiteSpace(src))
         {
-            ShowMessage(core, "Livli'yi açıp kütüphaneden bir duvar kağıdı seç.");
+            ShowMessage(core, L.T("Livli'yi açıp kütüphaneden bir duvar kağıdı seç.", "Open Livli and pick a wallpaper from the library."));
             return;
         }
         if (IsWebUrl(src)) { core.Navigate(src); return; }
         if (!Directory.Exists(src) && !File.Exists(src))
         {
-            ShowMessage(core, "Duvar kağıdı bulunamadı (silinmiş ya da taşınmış olabilir).<br>Livli'yi açıp yeni bir tane seç.");
+            ShowMessage(core, L.T("Duvar kağıdı bulunamadı (silinmiş ya da taşınmış olabilir).<br>Livli'yi açıp yeni bir tane seç.",
+                "Wallpaper not found (it may have been deleted or moved).<br>Open Livli and pick another one."));
             return;
         }
 
@@ -406,10 +409,23 @@ sealed class WallpaperApp : ApplicationContext
     void FillMenu(ContextMenuStrip m)
     {
         m.Items.Clear();
-        m.Items.Add(new ToolStripMenuItem("Livli'yi aç", null, (_, _) => ShowMain()) { Font = new Font(m.Font, FontStyle.Bold) });
-        m.Items.Add(new ToolStripMenuItem("Duraklat", null, (_, _) => SetUserPaused(!UserPaused)) { Checked = UserPaused });
+        m.Items.Add(new ToolStripMenuItem(L.T("Livli'yi aç", "Open Livli"), null, (_, _) => ShowMain()) { Font = new Font(m.Font, FontStyle.Bold) });
+        m.Items.Add(new ToolStripMenuItem(L.T("Duraklat", "Pause"), null, (_, _) => SetUserPaused(!UserPaused)) { Checked = UserPaused });
         m.Items.Add(new ToolStripSeparator());
-        m.Items.Add("Çıkış", null, (_, _) => Quit());
+        m.Items.Add(L.T("Çıkış", "Quit"), null, (_, _) => Quit());
+    }
+
+    public void SetLanguage(string language)
+    {
+        settings = settings with { Language = language };
+        settings.Save();
+        L.English = language == "en";
+        if (main is { IsDisposed: false } old)
+        {
+            // Every label is built in the window's constructor: reopen it at the same place.
+            var bounds = old.Bounds;
+            old.BeginInvoke(() => { old.Close(); ShowMain(); main!.Bounds = bounds; });
+        }
     }
 
     public void ShowMain()
