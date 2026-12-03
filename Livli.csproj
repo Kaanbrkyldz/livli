@@ -11,6 +11,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <!-- Release builds get their version from release.ps1 (-p:Version=...); this is the dev default. -->
     <Version>1.0.0</Version>
+    <ApplicationIcon>livli.ico</ApplicationIcon>
     <!-- Low memory footprint: workstation GC, no concurrent background GC thread -->
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
