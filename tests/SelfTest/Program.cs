@@ -51,6 +51,46 @@ Check(L.Prop("Keep original") == "Keep original" && L.T("Çıkış", "Quit") == 
 L.English = false;
 Console.WriteLine("ok: language table");
 
+// ZipSafe: unpacks only the wallpaper folder; refuses executables and paths that escape the folder.
+var work = Path.Combine(Path.GetTempPath(), "livli-selftest-" + Guid.NewGuid().ToString("N"));
+Directory.CreateDirectory(work);
+try
+{
+    string MakeZip(string name, params (string Path, string Text)[] files)
+    {
+        var zipPath = Path.Combine(work, name + ".zip");
+        using var z = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create);
+        foreach (var (p, t) in files)
+            using (var w = new StreamWriter(z.CreateEntry(p).Open())) w.Write(t);
+        return zipPath;
+    }
+    string Dest(string name) { var d = Path.Combine(work, "out-" + name); Directory.CreateDirectory(d); return d; }
+
+    var good = Dest("good");
+    ZipSafe.Unpack(MakeZip("good", ("repo-main/LivelyInfo.json", "{}"), ("repo-main/index.html", "<p>hi"), ("repo-main/js/a.js", "1"),
+        ("repo-main/.git/config", "x"), ("other/readme.txt", "x")), good);
+    Check(File.Exists(Path.Combine(good, "index.html")) && File.Exists(Path.Combine(good, "js", "a.js")), "wallpaper files unpacked at the folder root");
+    Check(!Directory.Exists(Path.Combine(good, ".git")) && !File.Exists(Path.Combine(good, "readme.txt")), ".git and files outside the wallpaper folder skipped");
+
+    var exe = Dest("exe");
+    Check(Throws(() => ZipSafe.Unpack(MakeZip("exe", ("LivelyInfo.json", "{}"), ("tool.EXE", "MZ")), exe)), "executable rejected");
+    Check(!Directory.EnumerateFileSystemEntries(exe).Any(), "nothing written when rejected");
+
+    var slip = Dest("slip");
+    Check(Throws(() => ZipSafe.Unpack(MakeZip("slip", ("LivelyInfo.json", "{}"), ("../../evil.txt", "x")), slip)), "path escaping the folder rejected");
+    Check(!File.Exists(Path.Combine(work, "evil.txt")) && !Directory.EnumerateFileSystemEntries(slip).Any(), "no file written outside or inside");
+
+    Check(Throws(() => ZipSafe.Unpack(MakeZip("none", ("index.html", "x")), Dest("none"))), "zip without LivelyInfo.json rejected");
+    Console.WriteLine("ok: zip safety");
+}
+finally { Directory.Delete(work, true); }
+
+static bool Throws(Action a)
+{
+    try { a(); return false; }
+    catch (InvalidDataException) { return true; }
+}
+
 static void Check(bool ok, string message)
 {
     if (!ok) { Console.Error.WriteLine("FAIL: " + message); Environment.Exit(1); }

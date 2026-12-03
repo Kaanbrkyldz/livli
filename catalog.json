@@ -1,0 +1,213 @@
+{
+    "wallpapers":  [
+                       {
+                           "Title":  "Fluids",
+                           "Author":  "PavelDoGreat, rocksdanister",
+                           "License":  "MIT",
+                           "Description":  "Fareye ve müziğe tepki veren renkli akışkan simülasyonu.",
+                           "DescriptionEn":  "Colorful fluid simulation that reacts to the mouse and music.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/fluids.jpg",
+                           "Download":  "https://github.com/rocksdanister/WebGL-Fluid-Simulation/releases/download/v6/Fluids_v6.zip",
+                           "SizeMb":  1.3,
+                           "Source":  "https://github.com/rocksdanister/WebGL-Fluid-Simulation"
+                       },
+                       {
+                           "Title":  "Rain",
+                           "Author":  "rocksdanister",
+                           "License":  "Diğer",
+                           "Description":  "Yağmurlu cam efekti; şimşek ve bulanıklık ayarlı.",
+                           "DescriptionEn":  "Rainy window effect with lightning and blur settings.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/rain.jpg",
+                           "Download":  "https://github.com/rocksdanister/rain/releases/download/v3/Rain_v3.zip",
+                           "SizeMb":  17.7,
+                           "Source":  "https://github.com/rocksdanister/rain"
+                       },
+                       {
+                           "Title":  "Snow",
+                           "Author":  "rocksdanister",
+                           "License":  "Diğer",
+                           "Description":  "Karlı cam efekti, katmanlı kar taneleri.",
+                           "DescriptionEn":  "Snowy window effect with layered snowflakes.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/snow.jpg",
+                           "Download":  "https://github.com/rocksdanister/snow/releases/download/v1/snow_v1.zip",
+                           "SizeMb":  17.6,
+                           "Source":  "https://github.com/rocksdanister/snow"
+                       },
+                       {
+                           "Title":  "Simple System",
+                           "Author":  "rocksdanister",
+                           "License":  "Diğer",
+                           "Description":  "İşlemci, ekran kartı, RAM ve ağ kullanımını canlı gösterir.",
+                           "DescriptionEn":  "Live CPU, GPU, RAM and network usage.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/simple-system.jpg",
+                           "Download":  "https://github.com/rocksdanister/system-stats-wallpaper/releases/download/v2.0/Simple.System.zip",
+                           "SizeMb":  1.1,
+                           "Source":  "https://github.com/rocksdanister/system-stats-wallpaper"
+                       },
+                       {
+                           "Title":  "Living Room",
+                           "Author":  "rocksdanister",
+                           "License":  "MIT",
+                           "Description":  "Müziğe tepki veren oturma odası; çalan şarkının kapağını çerçevede gösterir.",
+                           "DescriptionEn":  "Music-reactive living room that shows the playing song\u0027s cover.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/living-room.jpg",
+                           "Download":  "https://github.com/rocksdanister/audio-visualizer-wallpaper/releases/download/v1.0.0.1/Living.Room.zip",
+                           "SizeMb":  7.1,
+                           "Source":  "https://github.com/rocksdanister/audio-visualizer-wallpaper"
+                       },
+                       {
+                           "Title":  "Music Tunnel",
+                           "Author":  "rocksdanister",
+                           "License":  "MIT",
+                           "Description":  "Albüm kapağıyla dönen müzik tüneli.",
+                           "DescriptionEn":  "Music tunnel built from the album cover.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/music-tunnel.jpg",
+                           "Download":  "https://github.com/rocksdanister/audio-visualizer-wallpaper/releases/download/v1.0.0.1/Music.Tunnel.zip",
+                           "SizeMb":  2.3,
+                           "Source":  "https://github.com/rocksdanister/audio-visualizer-wallpaper"
+                       },
+                       {
+                           "Title":  "Music TV (LQ)",
+                           "Author":  "rocksdanister",
+                           "License":  "MIT",
+                           "Description":  "Eski bir televizyonda çalan şarkı ve görselleştirici.",
+                           "DescriptionEn":  "An old TV showing the playing song and a visualizer.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/music-tv-lq.jpg",
+                           "Download":  "https://github.com/rocksdanister/audio-visualizer-wallpaper/releases/download/v1.0.0.1/Music.TV.LQ.zip",
+                           "SizeMb":  9,
+                           "Source":  "https://github.com/rocksdanister/audio-visualizer-wallpaper"
+                       },
+                       {
+                           "Title":  "Media Parallax",
+                           "Author":  "rocksdanister",
+                           "License":  "MIT",
+                           "Description":  "Albüm kapağından paralaks arka plan ve spektrum.",
+                           "DescriptionEn":  "Parallax backdrop and spectrum from the album cover.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/media-parallax.jpg",
+                           "Download":  "https://github.com/rocksdanister/audio-visualizer-wallpaper/releases/download/v1.0.0.1/Media.Parallax.zip",
+                           "SizeMb":  3,
+                           "Source":  "https://github.com/rocksdanister/audio-visualizer-wallpaper"
+                       },
+                       {
+                           "Title":  "Simple Visualizer",
+                           "Author":  "rocksdanister",
+                           "License":  "MIT",
+                           "Description":  "Sade ve hafif müzik görselleştirici.",
+                           "DescriptionEn":  "A plain, lightweight music visualizer.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/simple-visualizer.jpg",
+                           "Download":  "https://github.com/rocksdanister/audio-visualizer-wallpaper/releases/download/v1.0.0.1/Simple.visualizer.zip",
+                           "SizeMb":  0.4,
+                           "Source":  "https://github.com/rocksdanister/audio-visualizer-wallpaper"
+                       },
+                       {
+                           "Title":  "AudiOrbits",
+                           "Author":  "hexxone",
+                           "License":  "GPL-3.0",
+                           "Description":  "Müziğe göre dönen fraktal parçacık yörüngeleri.",
+                           "DescriptionEn":  "Fractal particle orbits that move with the music.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/audiorbits.jpg",
+                           "Download":  "https://github.com/rocksdanister/audiorbits/releases/download/v1.0.0.0/AudiOrbits.zip",
+                           "SizeMb":  1.6,
+                           "Source":  "https://github.com/hexxone/audiorbits"
+                       },
+                       {
+                           "Title":  "Between Planets · SOLAR",
+                           "Author":  "Zhang Lingkang",
+                           "License":  "MIT",
+                           "Description":  "3D güneş sistemi, kara delik ve saat. Not: paketin arayüzü Çince.",
+                           "DescriptionEn":  "3D solar system with a black hole and a clock. Note: its UI is in Chinese.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/between-planets.jpg",
+                           "Download":  "https://github.com/Nerdless-ship-it/between-planets-solar/archive/HEAD.zip",
+                           "SizeMb":  45,
+                           "Source":  "https://github.com/Nerdless-ship-it/between-planets-solar"
+                       },
+                       {
+                           "Title":  "Koi Pond",
+                           "Author":  "rzrabbi",
+                           "License":  "MIT",
+                           "Description":  "İmleçten kaçan koi balıklı huzurlu havuz.",
+                           "DescriptionEn":  "A calm pond with koi that swim away from the cursor.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/koi-pond.jpg",
+                           "Download":  "https://github.com/rzrabbi/interactive-koi-pond/archive/HEAD.zip",
+                           "SizeMb":  3.3,
+                           "Source":  "https://github.com/rzrabbi/interactive-koi-pond"
+                       },
+                       {
+                           "Title":  "Motion Gradient",
+                           "Author":  "larvance",
+                           "License":  "MIT",
+                           "Description":  "Yavaşça akan renk geçişleri, saat ve tarih.",
+                           "DescriptionEn":  "Slowly flowing gradients with clock and date.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/motion-gradient.jpg",
+                           "Download":  "https://github.com/larvance/lively-gradient/archive/HEAD.zip",
+                           "SizeMb":  2.7,
+                           "Source":  "https://github.com/larvance/lively-gradient"
+                       },
+                       {
+                           "Title":  "Enchanted Cursor",
+                           "Author":  "anar-bastanov",
+                           "License":  "MIT",
+                           "Description":  "İmlecin etrafında büyülü karakter efekti.",
+                           "DescriptionEn":  "A magical character effect around the cursor.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/enchanted-cursor.jpg",
+                           "Download":  "https://github.com/anar-bastanov/enchanted-cursor-wallpaper/archive/HEAD.zip",
+                           "SizeMb":  14.8,
+                           "Source":  "https://github.com/anar-bastanov/enchanted-cursor-wallpaper"
+                       },
+                       {
+                           "Title":  "Matrix Rain Customizable",
+                           "Author":  "bad1dea",
+                           "License":  "Diğer",
+                           "Description":  "Renk ve hız ayarlı Matrix yağmuru.",
+                           "DescriptionEn":  "Matrix rain with color and speed settings.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/matrix-rain-customizable.jpg",
+                           "Download":  "https://github.com/bad1dea/lively_matrix/archive/HEAD.zip",
+                           "SizeMb":  0.8,
+                           "Source":  "https://github.com/bad1dea/lively_matrix"
+                       },
+                       {
+                           "Title":  "Matrix Rain reimagined",
+                           "Author":  "MrShadow03",
+                           "License":  "MIT",
+                           "Description":  "Gökkuşağı seçenekli modern Matrix yağmuru.",
+                           "DescriptionEn":  "A modern Matrix rain with a rainbow option.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/matrix-rain-reimagined.jpg",
+                           "Download":  "https://github.com/MrShadow03/Matrix-Rain-Reimagined/archive/HEAD.zip",
+                           "SizeMb":  6.9,
+                           "Source":  "https://github.com/MrShadow03/Matrix-Rain-Reimagined"
+                       },
+                       {
+                           "Title":  "Print Pattern",
+                           "Author":  "ottozumkeller",
+                           "License":  "MIT",
+                           "Description":  "Klasik 10PRINT labirent animasyonu.",
+                           "DescriptionEn":  "The classic 10PRINT maze animation.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/print-pattern.jpg",
+                           "Download":  "https://github.com/ottozumkeller/ten-print-wallpaper/archive/HEAD.zip",
+                           "SizeMb":  2.1,
+                           "Source":  "https://github.com/ottozumkeller/ten-print-wallpaper"
+                       },
+                       {
+                           "Title":  "Animated Clock",
+                           "Author":  "den4md",
+                           "License":  "MIT",
+                           "Description":  "Büyük, animasyonlu dijital saat.",
+                           "DescriptionEn":  "A large animated digital clock.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/animated-clock.jpg",
+                           "Download":  "https://github.com/den4md/Animated-Clock-Wallpaper/archive/HEAD.zip",
+                           "SizeMb":  0.3,
+                           "Source":  "https://github.com/den4md/Animated-Clock-Wallpaper"
+                       },
+                       {
+                           "Title":  "Circle Audio Visualizer",
+                           "Author":  "eliasfloreteng",
+                           "License":  "Diğer",
+                           "Description":  "Yıldızlı arka planlı dairesel müzik görselleştirici.",
+                           "DescriptionEn":  "Circular music visualizer over a starry background.",
+                           "Preview":  "https://raw.githubusercontent.com/Kaanbrkyldz/livli/main/gallery/circle-audio-visualizer.jpg",
+                           "Download":  "https://github.com/eliasfloreteng/lively-audio-visualizer/archive/HEAD.zip",
+                           "SizeMb":  3.7,
+                           "Source":  "https://github.com/eliasfloreteng/lively-audio-visualizer"
+                       }
+                   ]
+}

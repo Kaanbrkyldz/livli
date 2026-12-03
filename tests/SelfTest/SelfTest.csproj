@@ -11,5 +11,6 @@
     <Compile Include="../../AudioSpectrum.cs" />
     <Compile Include="../../Updater.cs" />
     <Compile Include="../../Lang.cs" />
+    <Compile Include="../../ZipSafe.cs" />
   </ItemGroup>
 </Project>

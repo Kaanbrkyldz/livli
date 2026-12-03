@@ -3,11 +3,37 @@ using System.Text.Json;
 
 namespace Livli;
 
-record LibraryItem(string Path, string Title, string? Thumbnail, bool UserAdded);
+record LibraryItem(string Path, string Title, string? Thumbnail, bool UserAdded, string? Origin = null);
 
 // Wallpapers shown in the window: ones the user added + everything installed in Lively's library.
 static class Library
 {
+    // Livli's own wallpaper folder (downloads, imported videos/pictures); always scanned.
+    public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Livli", "Library");
+    public const string OriginFile = ".livli-origin"; // download URL of a wallpaper installed from the gallery
+
+    // A new, empty, not-yet-used folder in Dir named after the wallpaper.
+    public static string NewFolder(string title)
+    {
+        var safe = string.Concat(title.Where(c => !Path.GetInvalidFileNameChars().Contains(c))).Trim().TrimEnd('.');
+        if (safe.Length == 0) safe = "Wallpaper";
+        if (safe.Length > 60) safe = safe[..60].Trim();
+        var dir = Path.Combine(Dir, safe);
+        for (int i = 2; Directory.Exists(dir) || File.Exists(dir); i++) dir = Path.Combine(Dir, $"{safe} ({i})");
+        Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    public static bool SamePath(string? a, string? b)
+    {
+        if (a == null || b == null) return false;
+        try { return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase); }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return string.Equals(a, b, StringComparison.OrdinalIgnoreCase); // URLs and odd strings
+        }
+    }
+
     public static List<LibraryItem> Load(IEnumerable<string> userPaths) =>
     [
         .. userPaths.Where(p => File.Exists(p) || Directory.Exists(p)).Select(p => Describe(p, true)),
@@ -21,7 +47,7 @@ static class Library
         var packages = Path.Combine(local, "Packages"); // Microsoft Store version
         if (Directory.Exists(packages))
             roots.AddRange(Directory.GetDirectories(packages, "*LivelyWallpaper*").Select(p => Path.Combine(p, "LocalCache", "Local", "Lively Wallpaper")));
-        var folders = roots.Select(r => Path.Combine(r, "Library", "wallpapers")).Append(Path.Combine(local, "Livli", "Library")); // + Livli's own downloads
+        var folders = roots.Select(r => Path.Combine(r, "Library", "wallpapers")).Append(Dir); // + Livli's own downloads
         return folders.Where(Directory.Exists).SelectMany(Directory.GetDirectories);
     }
 
@@ -40,7 +66,9 @@ static class Library
         catch (JsonException) { }
         if (thumb == null || !File.Exists(thumb))
             thumb = new[] { "thumbnail.jpg", "thumbnail.png", "preview.jpg", "preview.gif" }.Select(f => Path.Combine(path, f)).FirstOrDefault(File.Exists);
-        return new(path, title, thumb, user);
+        var originFile = Path.Combine(path, OriginFile);
+        var origin = File.Exists(originFile) ? File.ReadAllText(originFile).Trim() : null;
+        return new(path, title, thumb, user, origin);
     }
 }
 
@@ -221,33 +249,33 @@ sealed class DarkCombo : ComboBox
     }
 }
 
-// One wallpaper in the library grid, drawn by hand: rounded corners, cover-cropped thumbnail, hover and "active" states.
+// One wallpaper card (library or gallery), drawn by hand: rounded corners, cover-cropped thumbnail,
+// hover, a highlighted border when selected, an optional pill ("AKTİF", "YÜKLÜ") and a status line.
 sealed class WallpaperCard : Control
 {
     public const int W = 232, ThumbH = 130, H = ThumbH + 46;
-    public readonly LibraryItem Item;
-    readonly Image? thumb;
+    readonly string title;
+    Image? thumb;
     bool selected, hover;
+    string? pill, status;
 
-    public WallpaperCard(LibraryItem item, bool selected)
+    public WallpaperCard(string title, Image? thumb)
     {
-        Item = item;
-        this.selected = selected;
-        thumb = LoadThumb(item.Thumbnail);
+        this.title = title;
+        this.thumb = thumb;
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         Size = new Size(W, H);
         Margin = new Padding(8);
         Cursor = Cursors.Hand;
         Font = new Font(Theme.FontName, 9.75f, FontStyle.Bold);
-        AccessibleName = item.Title;
+        AccessibleName = title;
         AccessibleRole = AccessibleRole.PushButton;
     }
 
-    public bool Selected
-    {
-        get => selected;
-        set { if (selected != value) { selected = value; Invalidate(); } }
-    }
+    public Image? Thumb { set { thumb?.Dispose(); thumb = value; Invalidate(); } }
+    public bool Selected { get => selected; set { if (selected != value) { selected = value; Invalidate(); } } }
+    public string? Pill { get => pill; set { if (pill != value) { pill = value; Invalidate(); } } }
+    public string? Status { get => status; set { if (status != value) { status = value; Invalidate(); } } }
 
     protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
@@ -272,29 +300,36 @@ sealed class WallpaperCard : Control
             using var grad = new LinearGradientBrush(thumbRect, Theme.Accent, Theme.Accent2, 35f);
             g.FillRectangle(grad, thumbRect);
             using var big = new Font(Theme.FontName, 34f, FontStyle.Bold);
-            TextRenderer.DrawText(g, Item.Title[..1].ToUpperInvariant(), big, Rectangle.Round(thumbRect), Color.FromArgb(235, 255, 255, 255),
+            TextRenderer.DrawText(g, title.Length > 0 ? title[..1].ToUpperInvariant() : "?", big, Rectangle.Round(thumbRect), Color.FromArgb(235, 255, 255, 255),
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
         if (hover && !selected)
             using (var veil = new SolidBrush(Color.FromArgb(28, 255, 255, 255))) g.FillRectangle(veil, thumbRect);
         g.ResetClip();
 
-        var titleRect = new Rectangle(14, ThumbH + 2, Width - 28, H - ThumbH - 6);
-        TextRenderer.DrawText(g, Item.Title, Font, titleRect, selected ? Color.White : Theme.Text,
+        // Title, and a muted status on the right ("4,7 MB · MIT", "İndiriliyor %40").
+        int statusWidth = 0;
+        if (status != null)
+        {
+            using var small = new Font(Theme.FontName, 8.25f);
+            statusWidth = Math.Min(110, TextRenderer.MeasureText(status, small).Width);
+            TextRenderer.DrawText(g, status, small, new Rectangle(Width - 12 - statusWidth, ThumbH + 2, statusWidth, H - ThumbH - 6), Theme.Muted,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+        }
+        var titleRect = new Rectangle(14, ThumbH + 2, Width - 28 - (statusWidth > 0 ? statusWidth + 6 : 0), H - ThumbH - 6);
+        TextRenderer.DrawText(g, title, Font, titleRect, selected ? Color.White : Theme.Text,
             TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
 
         if (selected)
+            using (var pen = new Pen(Theme.Accent, 2.5f)) g.DrawPath(pen, shape);
+        if (pill != null)
         {
-            using var pen = new Pen(Theme.Accent, 2.5f);
-            g.DrawPath(pen, shape);
-            // "Active" pill on the thumbnail.
-            var active = L.T("AKTİF", "ACTIVE");
             using var pillFont = new Font(Theme.FontName, 7.5f, FontStyle.Bold);
-            var size = TextRenderer.MeasureText(active, pillFont);
-            var pill = new RectangleF(10, 10, size.Width + 12, size.Height + 4);
-            using var pillPath = Theme.Round(pill, pill.Height / 2);
-            using (var pb = new SolidBrush(Theme.Accent)) g.FillPath(pb, pillPath);
-            TextRenderer.DrawText(g, active, pillFont, Rectangle.Round(pill), Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            var size = TextRenderer.MeasureText(pill, pillFont);
+            var r = new RectangleF(10, 10, size.Width + 12, size.Height + 4);
+            using var pillPath = Theme.Round(r, r.Height / 2);
+            using (var pb = new SolidBrush(selected ? Theme.Accent : Color.FromArgb(200, 20, 20, 26))) g.FillPath(pb, pillPath);
+            TextRenderer.DrawText(g, pill, pillFont, Rectangle.Round(r), Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
     }
 
@@ -304,13 +339,19 @@ sealed class WallpaperCard : Control
         base.Dispose(disposing);
     }
 
-    // Static, cover-cropped copy at card size: no file lock, no animated GIF ticking, little memory.
-    static Image? LoadThumb(string? path)
+    public static Image? LoadThumb(string? path)
     {
         if (path == null) return null;
+        try { return FitCover(File.ReadAllBytes(path)); }
+        catch (IOException) { return null; }
+    }
+
+    // Static, cover-cropped copy at card size: no file lock, no animated GIF ticking, little memory.
+    public static Image? FitCover(byte[] bytes)
+    {
         try
         {
-            using var img = Image.FromStream(new MemoryStream(File.ReadAllBytes(path)));
+            using var img = Image.FromStream(new MemoryStream(bytes));
             float scale = Math.Max((float)W / img.Width, (float)ThumbH / img.Height);
             float sw = W / scale, sh = ThumbH / scale;
             var src = new RectangleF((img.Width - sw) / 2, (img.Height - sh) / 2, sw, sh);
@@ -320,7 +361,7 @@ sealed class WallpaperCard : Control
             g.DrawImage(img, new RectangleF(0, 0, W, ThumbH), src, GraphicsUnit.Pixel);
             return bmp;
         }
-        catch (Exception e) when (e is IOException or ArgumentException or OutOfMemoryException) { return null; } // missing or not an image
+        catch (Exception e) when (e is ArgumentException or OutOfMemoryException) { return null; } // not an image
     }
 }
 
@@ -328,40 +369,53 @@ sealed class WallpaperCard : Control
 sealed class MainForm : Form
 {
     readonly WallpaperApp app;
-    readonly FlowLayoutPanel grid = new() { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(16, 4, 16, 16), BackColor = Theme.Bg };
+    readonly FlowLayoutPanel libraryGrid = Grid(), galleryGrid = Grid();
     readonly Panel propsHost = new() { Dock = DockStyle.Fill };
-    readonly Label count = new() { AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(0, 12, 28, 0) };
+    readonly Label count = new() { AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(0, 12, 20, 0) };
+    readonly Label meter = new() { AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(16, 12, 0, 0) };
+    readonly Label libraryTab, galleryTab;
+    readonly Control addButtons;
     readonly Label currentTitle = new() { Dock = DockStyle.Top, Height = 36, AutoEllipsis = true };
-    readonly DarkCombo fps = new() { Width = 160 }, language = new() { Width = 160 };
+    readonly DarkCombo target = new() { Width = 210 }, fps = new() { Width = 160 }, language = new() { Width = 160 };
     readonly CheckBox muted = Check(L.T("Sesi kapat", "Mute sound")), audio = Check(L.T("Müziğe tepki ver", "React to music")),
         paused = Check(L.T("Duraklat", "Pause")), autostart = Check(L.T("Windows ile başlat", "Start with Windows")),
         gameMode = Check(L.T("Oyun/tam ekran açıkken tüm ekranlarda duraklat", "Pause all screens during games/fullscreen")),
         battery = Check(L.T("Pille çalışırken duraklat", "Pause on battery power"));
     readonly Button updateButton;
+    List<(string Device, string Label)> monitors = [];
+    List<LibraryItem> libraryItems = [];
     string[] shownPaths = [];
-    bool loading;
+    bool loading, galleryLoaded;
+
+    // null = all monitors; otherwise the device name the next pick applies to.
+    string? Target => target.SelectedIndex > 0 && target.SelectedIndex <= monitors.Count ? monitors[target.SelectedIndex - 1].Device : null;
+    string? CurrentSource => app.SourceFor(Target);
 
     public MainForm(WallpaperApp app)
     {
         this.app = app;
         Text = "Livli";
         Icon = app.AppIcon;
-        Size = new Size(1240, 760);
-        MinimumSize = new Size(860, 560);
+        Size = new Size(1280, 800);
+        MinimumSize = new Size(900, 600);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Theme.Bg;
         ForeColor = Theme.Text;
         Font = new Font(Theme.FontName, 9.75f);
         currentTitle.Font = new Font(Theme.FontName, 14f, FontStyle.Bold);
+        AllowDrop = true;
 
-        // Header: title, count, add buttons.
+        // Header: tabs, count, add buttons, Livli's own load.
         var header = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 66, Padding = new Padding(24, 16, 16, 0), BackColor = Theme.Bg, WrapContents = false };
-        header.Controls.Add(new Label { Text = L.T("Kütüphane", "Library"), Font = new Font(Theme.FontName, 17f, FontStyle.Bold), AutoSize = true, Margin = new Padding(0, 0, 10, 0) });
-        header.Controls.Add(count);
-        header.Controls.Add(Btn(L.T("+  Klasör ekle", "+  Add folder"), AddFolder));
-        header.Controls.Add(Btn(L.T("+  HTML dosyası ekle", "+  Add HTML file"), AddFile));
+        libraryTab = Tab(L.T("Kütüphane", "Library"), () => ShowTab(gallery: false));
+        galleryTab = Tab(L.T("Keşfet", "Discover"), () => ShowTab(gallery: true));
+        var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
+        buttons.Controls.Add(Btn(L.T("+  Klasör ekle", "+  Add folder"), AddFolder));
+        buttons.Controls.Add(Btn(L.T("+  Dosya ekle", "+  Add file"), AddFile));
+        addButtons = buttons;
+        header.Controls.AddRange([libraryTab, galleryTab, count, buttons, meter]);
 
-        // Right side: what's active, general settings, the wallpaper's own settings, update/quit.
+        // Right side: target monitor, what's on it, general + optimization settings, the wallpaper's own settings, update/quit.
         var side = new Panel { Dock = DockStyle.Right, Width = 380, BackColor = Theme.Surface, Padding = new Padding(22, 18, 12, 16) };
         var general = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(0, 4, 0, 12) };
         general.Controls.Add(Caption(L.T("GENEL", "GENERAL")));
@@ -386,25 +440,31 @@ sealed class MainForm : Form
         bottom.Controls.Add(Btn(L.T("Livli'den çık", "Quit Livli"), app.Quit));
         bottom.Controls.Add(new Label
         {
-            Text = $"{Updater.CurrentText}  ·  " + L.T("Pencereyi kapatınca duvar kağıdı arka planda çalışmaya devam eder.",
-                "Closing this window keeps the wallpaper running in the background."),
+            Text = $"{Updater.CurrentText}  ·  " + L.T("Pencereyi kapatınca duvar kağıdı arka planda çalışmaya devam eder. Dosyaları pencereye sürükleyip bırakabilirsin.",
+                "Closing this window keeps the wallpaper running in the background. You can drop files onto this window."),
             ForeColor = Theme.Muted, AutoSize = true, MaximumSize = new Size(340, 0), Margin = new Padding(0, 10, 0, 0),
         });
 
+        var targetRow = Row(L.T("Ekran", "Screen"), target);
+        targetRow.Dock = DockStyle.Top;
         side.Controls.Add(propsHost);
         side.Controls.Add(Caption(L.T("DUVAR KAĞIDI AYARLARI", "WALLPAPER SETTINGS"), DockStyle.Top));
         side.Controls.Add(Separator());
         side.Controls.Add(general);
         side.Controls.Add(Separator());
         side.Controls.Add(currentTitle);
-        side.Controls.Add(Caption(L.T("ŞU AN", "NOW PLAYING"), DockStyle.Top));
+        side.Controls.Add(targetRow);
+        side.Controls.Add(Caption(L.T("ŞU AN", "NOW SHOWING"), DockStyle.Top));
         side.Controls.Add(Separator(DockStyle.Bottom));
         side.Controls.Add(bottom);
 
-        Controls.Add(grid);
+        galleryGrid.Visible = false;
+        Controls.Add(galleryGrid);
+        Controls.Add(libraryGrid);
         Controls.Add(header);
         Controls.Add(side);
 
+        target.SelectedIndexChanged += (_, _) => { if (!loading) { RefreshSelection(); RefreshProps(); } };
         fps.SelectedIndexChanged += (_, _) => { if (!loading) _ = app.SetFpsAsync(new[] { 15, 30, 60 }[fps.SelectedIndex]); };
         muted.CheckedChanged += (_, _) => { if (!loading) app.SetMuted(muted.Checked); };
         audio.CheckedChanged += (_, _) => { if (!loading) app.SetAudio(audio.Checked); };
@@ -413,9 +473,12 @@ sealed class MainForm : Form
         gameMode.CheckedChanged += (_, _) => { if (!loading) app.SetOptimization(gameMode.Checked, battery.Checked); };
         battery.CheckedChanged += (_, _) => { if (!loading) app.SetOptimization(gameMode.Checked, battery.Checked); };
         language.SelectedIndexChanged += (_, _) => { if (!loading) app.SetLanguage(language.SelectedIndex == 1 ? "en" : "tr"); };
+        DragEnter += (_, e) => e.Effect = e.Data?.GetDataPresent(DataFormats.FileDrop) == true ? DragDropEffects.Copy : DragDropEffects.None;
+        DragDrop += (_, e) => { if (e.Data?.GetData(DataFormats.FileDrop) is string[] files) AddPaths(files); };
 
         RefreshUpdate();
         RefreshAll();
+        ShowTab(gallery: false);
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -429,6 +492,12 @@ sealed class MainForm : Form
     {
         loading = true;
         var s = app.Settings;
+        var oldTarget = Target;
+        monitors = WallpaperApp.Monitors();
+        target.Items.Clear();
+        target.Items.Add(L.T("Tüm ekranlar", "All screens"));
+        foreach (var m in monitors) target.Items.Add(m.Label);
+        target.SelectedIndex = Math.Max(0, monitors.FindIndex(m => m.Device == oldTarget) + 1);
         fps.SelectedIndex = s.Fps switch { 15 => 0, 30 => 1, _ => 2 };
         muted.Checked = s.Muted;
         audio.Checked = s.Audio;
@@ -440,6 +509,20 @@ sealed class MainForm : Form
         loading = false;
         RefreshLibrary();
         RefreshProps();
+    }
+
+    public void ShowStats(SystemMonitor.Stats s) =>
+        meter.Text = $"Livli  ·  CPU %{s.LivliCpu:0.0}  ·  GPU %{s.LivliGpu:0}  ·  RAM {s.LivliRamMb:0} MB";
+
+    void ShowTab(bool gallery)
+    {
+        libraryGrid.Visible = !gallery;
+        galleryGrid.Visible = gallery;
+        addButtons.Visible = !gallery;
+        count.Visible = !gallery;
+        libraryTab.ForeColor = gallery ? Theme.Muted : Theme.Text;
+        galleryTab.ForeColor = gallery ? Theme.Text : Theme.Muted;
+        if (gallery && !galleryLoaded) _ = LoadGalleryAsync();
     }
 
     public void RefreshUpdate()
@@ -482,27 +565,37 @@ sealed class MainForm : Form
 
     void RefreshLibrary()
     {
-        var items = Library.Load(app.Settings.Library ?? []);
-        var paths = items.Select(i => i.Path).ToArray();
-        if (paths.SequenceEqual(shownPaths))
-        {
-            // Same library, only the active wallpaper changed: no need to reload thumbnails.
-            foreach (var card in grid.Controls.OfType<WallpaperCard>()) card.Selected = SamePath(card.Item.Path, app.Settings.Source);
-        }
-        else
+        libraryItems = Library.Load(app.Settings.Library ?? []);
+        var paths = libraryItems.Select(i => i.Path).ToArray();
+        if (!paths.SequenceEqual(shownPaths))
         {
             shownPaths = paths;
-            grid.SuspendLayout();
-            DisposeChildren(grid);
-            foreach (var item in items) grid.Controls.Add(Card(item));
-            if (items.Count == 0)
-                grid.Controls.Add(new Label { Text = L.T("Henüz duvar kağıdı yok. Yukarıdan bir klasör ya da HTML dosyası ekle.", "No wallpapers yet. Add a folder or an HTML file above."), ForeColor = Theme.Muted, AutoSize = true, Margin = new Padding(8) });
-            grid.ResumeLayout();
+            libraryGrid.SuspendLayout();
+            DisposeChildren(libraryGrid);
+            foreach (var item in libraryItems) libraryGrid.Controls.Add(LibraryCard(item));
+            if (libraryItems.Count == 0)
+                libraryGrid.Controls.Add(new Label { Text = L.T("Henüz duvar kağıdı yok. Keşfet'ten indir ya da bir klasör, video veya resim ekle.", "No wallpapers yet. Download from Discover or add a folder, video or picture."), ForeColor = Theme.Muted, AutoSize = true, Margin = new Padding(8) });
+            libraryGrid.ResumeLayout();
         }
-        count.Text = L.T($"{items.Count} duvar kağıdı", $"{items.Count} wallpapers");
+        count.Text = L.T($"{libraryItems.Count} duvar kağıdı", $"{libraryItems.Count} wallpapers");
+        RefreshSelection();
+        foreach (var card in galleryGrid.Controls.OfType<WallpaperCard>()) MarkInstalled(card);
+    }
 
-        var current = items.FirstOrDefault(i => SamePath(i.Path, app.Settings.Source));
-        currentTitle.Text = current?.Title ?? app.Settings.Source switch
+    // Highlights what the selected screen shows; "AKTİF" when it is on screen, "EKRAN 2" when only on another monitor.
+    void RefreshSelection()
+    {
+        var current = CurrentSource;
+        foreach (var card in libraryGrid.Controls.OfType<WallpaperCard>())
+        {
+            var item = (LibraryItem)card.Tag!;
+            card.Selected = Library.SamePath(item.Path, current);
+            var on = monitors.Select((m, i) => (m, i)).Where(x => Library.SamePath(item.Path, app.SourceFor(x.m.Device))).Select(x => x.i + 1).ToList();
+            card.Pill = card.Selected ? L.T("AKTİF", "ACTIVE")
+                : on.Count > 0 ? L.T("EKRAN ", "SCREEN ") + string.Join(", ", on) : null;
+        }
+        var title = libraryItems.FirstOrDefault(i => Library.SamePath(i.Path, current))?.Title;
+        currentTitle.Text = title ?? current switch
         {
             null => L.T("Duvar kağıdı seçilmedi", "No wallpaper selected"),
             { } src when !Directory.Exists(src) && !File.Exists(src) && !src.StartsWith("http") => L.T("Seçili duvar kağıdı bulunamadı", "Selected wallpaper not found"),
@@ -513,17 +606,18 @@ sealed class MainForm : Form
     void RefreshProps()
     {
         DisposeChildren(propsHost);
-        Control content = app.Props is { } props
-            ? new PropsPanel(props, app.SendToPages, () => { app.ResetProps(); RefreshProps(); }) { Dock = DockStyle.Fill }
+        var source = CurrentSource;
+        Control content = app.PropsFor(source) is { } props && source != null
+            ? new PropsPanel(props, js => app.SendToPages(source, js), () => { app.ResetProps(source); RefreshProps(); }) { Dock = DockStyle.Fill }
             : new Label { Text = L.T("Bu duvar kağıdının ayarı yok.", "This wallpaper has no settings."), ForeColor = Theme.Muted, Dock = DockStyle.Top, Height = 30 };
         propsHost.Controls.Add(content);
         Theme.Apply(propsHost);
     }
 
-    WallpaperCard Card(LibraryItem item)
+    WallpaperCard LibraryCard(LibraryItem item)
     {
-        var card = new WallpaperCard(item, SamePath(item.Path, app.Settings.Source));
-        card.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) app.SetSource(item.Path); };
+        var card = new WallpaperCard(item.Title, WallpaperCard.LoadThumb(item.Thumbnail)) { Tag = item };
+        card.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) app.SetSource(item.Path, Target); };
         var menu = new ContextMenuStrip { Renderer = Theme.MenuRenderer, ForeColor = Theme.Text, ShowImageMargin = false };
         menu.Items.Add(L.T("Klasörünü aç", "Open folder"), null, (_, _) =>
             System.Diagnostics.Process.Start("explorer.exe", Directory.Exists(item.Path) ? $"\"{item.Path}\"" : $"/select,\"{item.Path}\""));
@@ -532,16 +626,105 @@ sealed class MainForm : Form
         return card;
     }
 
+    async Task LoadGalleryAsync()
+    {
+        galleryLoaded = true;
+        var status = new Label { Text = L.T("Galeri yükleniyor...", "Loading gallery..."), ForeColor = Theme.Muted, AutoSize = true, Margin = new Padding(8) };
+        galleryGrid.Controls.Add(status);
+        List<GalleryItem> items;
+        try { items = await Gallery.LoadAsync(); }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException)
+        {
+            status.Text = L.T("Galeri yüklenemedi (internet bağlantısını kontrol et). Tekrar denemek için sekmeye yeniden tıkla.",
+                "Could not load the gallery (check your connection). Click the tab again to retry.");
+            galleryLoaded = false;
+            return;
+        }
+        if (IsDisposed) return;
+        galleryGrid.SuspendLayout();
+        DisposeChildren(galleryGrid);
+        var cards = items.Select(GalleryCard).ToList();
+        galleryGrid.Controls.AddRange([.. cards]);
+        galleryGrid.ResumeLayout();
+        // Previews arrive in parallel; each card fills in when its image lands.
+        foreach (var (card, item) in cards.Zip(items))
+            _ = Task.Run(() => Gallery.PreviewAsync(item.Preview)).ContinueWith(t =>
+            {
+                if (!card.IsDisposed && t.Result is { } img) card.Thumb = img; else t.Result?.Dispose();
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    WallpaperCard GalleryCard(GalleryItem item)
+    {
+        var card = new WallpaperCard(item.Title, null) { Tag = item };
+        MarkInstalled(card);
+        card.MouseClick += async (_, e) =>
+        {
+            if (e.Button != MouseButtons.Left || card.Status?.EndsWith('%') == true) return; // already downloading
+            if (Installed(item) is { } existing) { app.SetSource(existing.Path, Target); return; }
+            try
+            {
+                var dir = await Gallery.InstallAsync(item, new Progress<int>(p => card.Status = L.T($"İndiriliyor %{p}", $"Downloading {p}%")));
+                if (IsDisposed) return;
+                app.SetSource(dir, Target); // refreshes the library, which marks this card installed
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException
+                                           or UnauthorizedAccessException or NotSupportedException) // a corrupt zip is InvalidDataException
+            {
+                if (IsDisposed) return;
+                MarkInstalled(card);
+                MessageBox.Show(this, L.T($"\"{item.Title}\" indirilemedi: ", $"Could not download \"{item.Title}\": ") + ex.Message, "Livli", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
+        var menu = new ContextMenuStrip { Renderer = Theme.MenuRenderer, ForeColor = Theme.Text, ShowImageMargin = false };
+        menu.Items.Add(L.T("GitHub sayfasını aç", "Open GitHub page"), null, (_, _) =>
+        {
+            if (Uri.TryCreate(item.Source, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps)
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(u.AbsoluteUri) { UseShellExecute = true });
+        });
+        card.ContextMenuStrip = menu;
+        var tip = new ToolTip();
+        tip.SetToolTip(card, $"{(L.English ? item.DescriptionEn ?? item.Description : item.Description)}\n{item.Author} · {item.License}");
+        card.Disposed += (_, _) => tip.Dispose();
+        return card;
+    }
+
+    // Installed from the gallery (origin marker), or already in the library under the same title (added by hand).
+    LibraryItem? Installed(GalleryItem item) =>
+        libraryItems.FirstOrDefault(i => i.Origin == item.Download)
+        ?? libraryItems.FirstOrDefault(i => string.Equals(i.Title, item.Title, StringComparison.OrdinalIgnoreCase));
+
+    void MarkInstalled(WallpaperCard card)
+    {
+        if (card.Tag is not GalleryItem item) return;
+        bool installed = Installed(item) != null;
+        card.Pill = installed ? L.T("YÜKLÜ", "INSTALLED") : null;
+        card.Status = installed ? null : $"{item.SizeMb:0.#} MB · {(item.License == "Diğer" ? L.T("Diğer", "Other") : item.License)}";
+    }
+
     void AddFolder()
     {
         using var d = new FolderBrowserDialog { Description = L.T("Duvar kağıdı klasörünü seç (içinde index.html ya da LivelyInfo.json olan)", "Pick a wallpaper folder (one with index.html or LivelyInfo.json)") };
-        if (d.ShowDialog(this) == DialogResult.OK) app.AddToLibrary(d.SelectedPath);
+        if (d.ShowDialog(this) == DialogResult.OK) AddPaths([d.SelectedPath]);
     }
 
     void AddFile()
     {
-        using var d = new OpenFileDialog { Filter = L.T("Web sayfası", "Web page") + "|*.html;*.htm" };
-        if (d.ShowDialog(this) == DialogResult.OK) app.AddToLibrary(d.FileName);
+        var media = string.Join(";", MediaWallpaper.Extensions.Select(e => "*" + e));
+        using var d = new OpenFileDialog
+        {
+            Multiselect = true,
+            Filter = L.T("Duvar kağıdı", "Wallpaper") + $"|*.html;*.htm;{media}|" + L.T("Video ve resim", "Video and pictures") + $"|{media}|" + L.T("Web sayfası", "Web page") + "|*.html;*.htm",
+        };
+        if (d.ShowDialog(this) == DialogResult.OK) AddPaths(d.FileNames);
+    }
+
+    void AddPaths(string[] paths)
+    {
+        var rejected = app.AddFiles(paths, Target);
+        if (rejected.Count > 0)
+            MessageBox.Show(this, L.T("Bunlar eklenemedi (desteklenen: klasör, .html, video .mp4/.webm, resim, .gif):\n", "These could not be added (supported: folder, .html, video .mp4/.webm, pictures, .gif):\n")
+                + string.Join("\n", rejected), "Livli", MessageBoxButtons.OK, MessageBoxIcon.Information);
     }
 
     protected override void OnShown(EventArgs e)
@@ -552,15 +735,23 @@ sealed class MainForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
-        DisposeChildren(grid); // thumbnails are bitmaps: free them with the window
+        DisposeChildren(libraryGrid); // thumbnails are bitmaps: free them with the window
+        DisposeChildren(galleryGrid);
         base.OnFormClosed(e);
     }
 
-    static bool SamePath(string a, string? b) => b != null && string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+    static FlowLayoutPanel Grid() => new() { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(16, 4, 16, 16), BackColor = Theme.Bg };
 
     static void DisposeChildren(Control parent)
     {
         foreach (var c in parent.Controls.Cast<Control>().ToList()) c.Dispose();
+    }
+
+    Label Tab(string text, Action click)
+    {
+        var l = new Label { Text = text, Font = new Font(Theme.FontName, 17f, FontStyle.Bold), AutoSize = true, Margin = new Padding(0, 0, 18, 0), Cursor = Cursors.Hand };
+        l.Click += (_, _) => click();
+        return l;
     }
 
     static Control Row(string label, Control input)

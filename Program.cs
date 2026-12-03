@@ -35,7 +35,8 @@ static class Program
 }
 
 record Settings(string? Source = null, int Fps = 30, bool Muted = true, bool Audio = true, string[]? Library = null, string Language = "tr",
-    bool GameMode = true, bool PauseOnBattery = true)
+    bool GameMode = true, bool PauseOnBattery = true,
+    Dictionary<string, string>? Screens = null) // monitor device name -> wallpaper, overriding Source on that monitor
 {
     static readonly string FilePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Livli", "settings.json");
@@ -84,8 +85,12 @@ sealed class Wall(string device)
     public readonly HostForm Host = new();
     public readonly WebView2 Web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.Black };
     public string? FpsScriptId;
+    public string? Source;   // the wallpaper shown on this monitor
     public bool Paused;
-    public bool UsesAudio; // page defines livelyAudioListener
+    public bool UsesAudio;   // page defines livelyAudioListener
+    public bool UsesTrack;   // ... livelyCurrentTrack
+    public bool UsesSystem;  // ... livelySystemInformation
+    public string? SentTrack; // last now-playing JSON delivered, so a change (or a resume) re-sends it once
 }
 
 sealed class WallpaperApp : ApplicationContext
@@ -111,7 +116,10 @@ sealed class WallpaperApp : ApplicationContext
     bool sentSilence = true;
     readonly List<Wall> walls = [];
     CoreWebView2Environment? env;
-    LivelyProps? props;
+    readonly Dictionary<string, LivelyProps?> propsCache = new(StringComparer.OrdinalIgnoreCase); // shared by monitors showing the same wallpaper
+    readonly SystemMonitor monitor = new();
+    readonly SynchronizationContext ui;
+    NowPlaying? nowPlaying;
     MainForm? main;
     IntPtr parent;
     Point lastCursor;
@@ -121,7 +129,24 @@ sealed class WallpaperApp : ApplicationContext
 
     public readonly Icon AppIcon = CreateIcon();
     public Settings Settings => settings;
-    public LivelyProps? Props => props;
+
+    // device == null means "all monitors" (the default wallpaper).
+    public string? SourceFor(string? device) =>
+        device != null && settings.Screens?.TryGetValue(device, out var s) == true ? s : settings.Source;
+
+    public LivelyProps? PropsFor(string? source)
+    {
+        if (source == null || !Directory.Exists(source)) return null; // only Lively folders have settings
+        var key = Path.GetFullPath(source);
+        if (!propsCache.TryGetValue(key, out var p)) propsCache[key] = p = LivelyProps.Load(source);
+        return p;
+    }
+
+    // Monitors for the window's picker, primary first: (device, "Ekran 1 · 2560×1440 (ana)").
+    public static List<(string Device, string Label)> Monitors() =>
+        Screen.AllScreens.OrderByDescending(s => s.Primary).ThenBy(s => s.Bounds.X)
+            .Select((s, i) => (s.DeviceName, L.T($"Ekran {i + 1} · {s.Bounds.Width}×{s.Bounds.Height}", $"Screen {i + 1} · {s.Bounds.Width}×{s.Bounds.Height}")
+                + (s.Primary ? L.T(" (ana)", " (main)") : ""))).ToList();
     public bool UserPaused { get; private set; }
     public Updater.Release? AvailableUpdate { get; set; }
 
@@ -133,13 +158,13 @@ sealed class WallpaperApp : ApplicationContext
             settings.Save();
         }
         L.English = settings.Language == "en";
-        props = LivelyProps.Load(settings.Source);
         tray = new NotifyIcon { Icon = AppIcon, Text = "Livli", Visible = true, ContextMenuStrip = new() };
         tray.ContextMenuStrip.Opening += (_, e) => { FillMenu(tray.ContextMenuStrip); e.Cancel = false; };
         tray.DoubleClick += (_, _) => ShowMain();
         // A second launch of Livli signals this event: open the window here instead of starting another copy.
         var invoker = new Control();
-        invoker.CreateControl();
+        invoker.CreateControl(); // creating a control installs the WinForms SynchronizationContext
+        ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         ThreadPool.RegisterWaitForSingleObject(showRequest, (_, _) => invoker.BeginInvoke(ShowMain), null, -1, false);
         if (!startHidden) ShowMain();
         timer.Tick += (_, _) => Tick();
@@ -194,18 +219,26 @@ sealed class WallpaperApp : ApplicationContext
                 core.IsMuted = settings.Muted;
                 core.NavigationCompleted += async (_, e) =>
                 {
-                    w.UsesAudio = false;
+                    w.UsesAudio = w.UsesTrack = w.UsesSystem = false;
+                    w.SentTrack = null;
                     if (!e.IsSuccess) return;
                     try
                     {
-                        if (props?.AllScripts() is { Length: > 0 } js) await core.ExecuteScriptAsync(js);
-                        w.UsesAudio = await core.ExecuteScriptAsync("typeof livelyAudioListener === 'function'") == "true";
+                        if (PropsFor(w.Source)?.AllScripts() is { Length: > 0 } js) await core.ExecuteScriptAsync(js);
+                        // Which Lively data feeds does this page listen to? Only those get fed.
+                        var flags = JsonSerializer.Deserialize<bool[]>(await core.ExecuteScriptAsync(
+                            "[typeof livelyAudioListener, typeof livelyCurrentTrack, typeof livelySystemInformation].map(t => t === 'function')")) ?? [];
+                        w.UsesAudio = flags.ElementAtOrDefault(0);
+                        w.UsesTrack = flags.ElementAtOrDefault(1);
+                        w.UsesSystem = flags.ElementAtOrDefault(2);
+                        if (w.UsesTrack) await StartNowPlayingAsync();
+                        PushTrack(w);
                     }
                     // The wall can be torn down mid-navigation (Explorer restart, monitor change); an async void must not throw.
-                    catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or COMException) { }
+                    catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or COMException or JsonException) { }
                 };
                 w.FpsScriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScript(settings.Fps));
-                LoadSource(core);
+                LoadSource(w);
             }
             lastStartError = null;
         }
@@ -248,6 +281,39 @@ sealed class WallpaperApp : ApplicationContext
         bool pauseAll = UserPaused || onBattery || (settings.GameMode && covered is { Fullscreen: true });
         foreach (var w in walls) _ = SetPausedAsync(w, pauseAll || covered?.Device == w.Device);
         UpdateAudio();
+        walls.ForEach(PushTrack); // catches up walls that were paused when the track changed
+        UpdateStats();
+    }
+
+    async Task StartNowPlayingAsync()
+    {
+        if (nowPlaying != null) return;
+        nowPlaying = new NowPlaying(ui);
+        nowPlaying.Changed += () => walls.ForEach(PushTrack);
+        try { await nowPlaying.StartAsync(); }
+        catch (Exception e) when (e is COMException or InvalidOperationException or UnauthorizedAccessException) { } // no media API: wallpapers just show "nothing playing"
+    }
+
+    void PushTrack(Wall w)
+    {
+        if (!w.UsesTrack || w.Paused || nowPlaying == null || w.SentTrack == nowPlaying.Json || w.Web.CoreWebView2 is not { } core) return;
+        w.SentTrack = nowPlaying.Json;
+        _ = core.ExecuteScriptAsync($"window.livelyCurrentTrack && livelyCurrentTrack({JsonSerializer.Serialize(nowPlaying.Json)})");
+    }
+
+    // System info for livelySystemInformation wallpapers and the window's load meter; skipped when neither is visible.
+    void UpdateStats()
+    {
+        var feed = walls.Where(w => w.UsesSystem && !w.Paused).ToList();
+        bool meter = main is { Visible: true, WindowState: not FormWindowState.Minimized };
+        if (feed.Count == 0 && !meter) return;
+        var pids = new List<int> { Environment.ProcessId };
+        try { if (env != null) pids.AddRange(env.GetProcessInfos().Select(p => p.ProcessId)); }
+        catch (COMException) { }
+        var stats = monitor.Sample(pids);
+        var js = $"window.livelySystemInformation && livelySystemInformation({JsonSerializer.Serialize(stats.SystemJson)})";
+        foreach (var w in feed) if (w.Web.CoreWebView2 is { } core) _ = core.ExecuteScriptAsync(js);
+        if (meter) main!.ShowStats(stats);
     }
 
     // Capture only while a visible wallpaper actually listens to audio.
@@ -332,9 +398,10 @@ sealed class WallpaperApp : ApplicationContext
         Native.SetWindowPos(w.Host.Handle, 0, r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top, 0x0004 | 0x0010);
     }
 
-    void LoadSource(CoreWebView2 core)
+    void LoadSource(Wall w)
     {
-        var src = settings.Source;
+        if (w.Web.CoreWebView2 is not { } core) return;
+        var src = w.Source = SourceFor(w.Device);
         if (string.IsNullOrWhiteSpace(src))
         {
             ShowMessage(core, L.T("Livli'yi açıp kütüphaneden bir duvar kağıdı seç.", "Open Livli and pick a wallpaper from the library."));
@@ -485,21 +552,42 @@ sealed class WallpaperApp : ApplicationContext
 
     IEnumerable<CoreWebView2> Cores => walls.Select(w => w.Web.CoreWebView2).OfType<CoreWebView2>();
 
-    public void SetSource(string src)
+    // device == null: every monitor (clears per-monitor choices); otherwise only that monitor.
+    public void SetSource(string src, string? device = null)
     {
-        settings = settings with { Source = src };
+        if (device == null) settings = settings with { Source = src, Screens = null };
+        else settings = settings with { Screens = new Dictionary<string, string>(settings.Screens ?? []) { [device] = src } };
         settings.Save();
-        props = LivelyProps.Load(src);
-        foreach (var core in Cores) LoadSource(core);
+        foreach (var w in walls) if (!Library.SamePath(src, w.Source) && Library.SamePath(src, SourceFor(w.Device))) LoadSource(w);
         main?.RefreshAll();
     }
 
-    public void AddToLibrary(string path)
+    public void AddToLibrary(string path, string? device = null)
     {
         if (!(settings.Library ?? []).Contains(path, StringComparer.OrdinalIgnoreCase))
             settings = settings with { Library = [.. settings.Library ?? [], path] };
-        SetSource(path); // saves settings and refreshes the window
+        SetSource(path, device); // saves settings and refreshes the window
     }
+
+    // Folders, HTML pages and media files (video/GIF/picture, wrapped into a wallpaper folder in Livli's library).
+    // Returns the names it could not use.
+    public List<string> AddFiles(IEnumerable<string> paths, string? device)
+    {
+        var rejected = new List<string>();
+        foreach (var path in paths)
+        {
+            try
+            {
+                if (Directory.Exists(path) || Path.GetExtension(path).ToLowerInvariant() is ".html" or ".htm") AddToLibrary(path, device);
+                else if (MediaWallpaper.IsMedia(path)) SetSource(MediaWallpaper.Create(path), device); // lives in the scanned library folder
+                else rejected.Add(Path.GetFileName(path));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { rejected.Add($"{Path.GetFileName(path)} ({e.Message})"); }
+        }
+        return rejected;
+    }
+
+    public void LibraryChanged() => main?.RefreshAll();
 
     public void RemoveFromLibrary(string path)
     {
@@ -508,16 +596,19 @@ sealed class WallpaperApp : ApplicationContext
         main?.RefreshAll();
     }
 
-    public void SendToPages(string js)
+    // A settings change for one wallpaper goes to every monitor showing it.
+    public void SendToPages(string source, string js)
     {
-        foreach (var core in Cores) _ = core.ExecuteScriptAsync(js);
+        foreach (var w in walls)
+            if (Library.SamePath(source, w.Source) && w.Web.CoreWebView2 is { } core) _ = core.ExecuteScriptAsync(js);
     }
 
-    public void ResetProps()
+    public void ResetProps(string source)
     {
-        props?.Reset();
-        props = LivelyProps.Load(settings.Source);
-        foreach (var core in Cores) core.Reload(); // reload re-sends the default values
+        PropsFor(source)?.Reset();
+        propsCache.Remove(Path.GetFullPath(source));
+        foreach (var w in walls)
+            if (Library.SamePath(source, w.Source)) w.Web.CoreWebView2?.Reload(); // reload re-sends the default values
     }
 
     public void SetAudio(bool on)
@@ -674,6 +765,15 @@ static class Native
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] public static extern int MapWindowPoints(IntPtr from, IntPtr to, ref RECT r, int count);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("kernel32.dll")] public static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+    [DllImport("kernel32.dll")] public static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX status);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MEMORYSTATUSEX
+    {
+        public uint dwLength, dwMemoryLoad;
+        public ulong ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, ullTotalVirtual, ullAvailVirtual, ullAvailExtendedVirtual;
+    }
     [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
     [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hwnd, string? app, string? idList);
