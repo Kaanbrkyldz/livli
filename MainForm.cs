@@ -196,7 +196,9 @@ sealed class DarkCombo : ComboBox
 
     protected override void WndProc(ref Message m)
     {
-        if (!DroppedDown && Theme.ForwardWheel(this, m)) return;
+        // Check the message first: DroppedDown sends CB_GETDROPPEDSTATE to this window, so asking it for every
+        // message would recurse forever (stack overflow).
+        if (m.Msg == 0x020A && !DroppedDown && Theme.ForwardWheel(this, m)) return;
         base.WndProc(ref m);
         if (m.Msg == 0x000F) PaintBox(); // WM_PAINT: draw over the native box
     }
@@ -332,7 +334,9 @@ sealed class MainForm : Form
     readonly Label currentTitle = new() { Dock = DockStyle.Top, Height = 36, AutoEllipsis = true };
     readonly DarkCombo fps = new() { Width = 160 }, language = new() { Width = 160 };
     readonly CheckBox muted = Check(L.T("Sesi kapat", "Mute sound")), audio = Check(L.T("Müziğe tepki ver", "React to music")),
-        paused = Check(L.T("Duraklat", "Pause")), autostart = Check(L.T("Windows ile başlat", "Start with Windows"));
+        paused = Check(L.T("Duraklat", "Pause")), autostart = Check(L.T("Windows ile başlat", "Start with Windows")),
+        gameMode = Check(L.T("Oyun/tam ekran açıkken tüm ekranlarda duraklat", "Pause all screens during games/fullscreen")),
+        battery = Check(L.T("Pille çalışırken duraklat", "Pause on battery power"));
     readonly Button updateButton;
     string[] shownPaths = [];
     bool loading;
@@ -366,6 +370,15 @@ sealed class MainForm : Form
         general.Controls.Add(Row(L.T("FPS sınırı", "FPS limit"), fps));
         general.Controls.Add(Row(L.T("Dil", "Language"), language));
         general.Controls.AddRange([muted, audio, paused, autostart]);
+        var optimization = Caption(L.T("OPTİMİZASYON", "OPTIMIZATION"));
+        optimization.Margin = new Padding(0, 14, 0, 6);
+        general.Controls.AddRange([optimization, gameMode, battery]);
+        general.Controls.Add(new Label
+        {
+            Text = L.T("Ekranı kaplayan pencere olan monitördeki duvar kağıdı her zaman durur.",
+                "The wallpaper behind a maximized or fullscreen window always pauses."),
+            ForeColor = Theme.Muted, AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(0, 2, 0, 0),
+        });
 
         var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(0, 12, 0, 0) };
         updateButton = Btn("", () => _ = UpdateClickedAsync());
@@ -397,6 +410,8 @@ sealed class MainForm : Form
         audio.CheckedChanged += (_, _) => { if (!loading) app.SetAudio(audio.Checked); };
         paused.CheckedChanged += (_, _) => { if (!loading) app.SetUserPaused(paused.Checked); };
         autostart.CheckedChanged += (_, _) => { if (!loading) Autostart.Set(autostart.Checked); };
+        gameMode.CheckedChanged += (_, _) => { if (!loading) app.SetOptimization(gameMode.Checked, battery.Checked); };
+        battery.CheckedChanged += (_, _) => { if (!loading) app.SetOptimization(gameMode.Checked, battery.Checked); };
         language.SelectedIndexChanged += (_, _) => { if (!loading) app.SetLanguage(language.SelectedIndex == 1 ? "en" : "tr"); };
 
         RefreshUpdate();
@@ -420,6 +435,8 @@ sealed class MainForm : Form
         paused.Checked = app.UserPaused;
         autostart.Checked = Autostart.IsOn;
         language.SelectedIndex = L.English ? 1 : 0;
+        gameMode.Checked = s.GameMode;
+        battery.Checked = s.PauseOnBattery;
         loading = false;
         RefreshLibrary();
         RefreshProps();

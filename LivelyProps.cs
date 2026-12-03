@@ -95,17 +95,25 @@ sealed class PropsPanel : UserControl
             }
             void Change(JsonNode v) { props.Set(name, v); if (props.Script(name) is { } js) send(js); }
 
-            Control? control = (string?)p["type"] switch
+            Control? control;
+            try
             {
-                "checkbox" => Checkbox(label, (bool?)value ?? false, Change),
-                "slider" => Slider(p, Change),
-                "dropdown" => Combo(p["items"]!.AsArray().Select(i => L.Prop((string?)i ?? "")).ToArray(), (int?)value ?? 0, i => Change(i)),
-                "folderDropdown" => FolderCombo(props.Folder, p, Change),
-                "color" => ColorButton((string?)value ?? "#000000", Change),
-                "textbox" => TextInput((string?)value ?? "", Change),
-                "button" => Button((string?)value ?? label, () => send(LivelyProps.ButtonScript(name))),
-                _ => null,
-            };
+                control = (string?)p["type"] switch
+                {
+                    "checkbox" => Checkbox(label, (bool?)value ?? false, Change),
+                    "slider" => Slider(p, Change),
+                    "dropdown" when p["items"] is JsonArray items =>
+                        Combo(items.Select(i => L.Prop((string?)i ?? "")).ToArray(), (int?)value ?? 0, i => Change(i)),
+                    "folderDropdown" => FolderCombo(props.Folder, p, Change),
+                    "color" => ColorButton((string?)value ?? "#000000", Change),
+                    "textbox" => TextInput((string?)value ?? "", Change),
+                    "button" => Button((string?)value ?? label, () => send(LivelyProps.ButtonScript(name))),
+                    _ => null,
+                };
+            }
+            // A wallpaper's file can hold the wrong type (e.g. "value": "true" for a checkbox) or a bad color:
+            // skip that one control instead of breaking the whole panel.
+            catch (Exception e) when (e is InvalidOperationException or FormatException or ArgumentException or IOException) { control = null; }
             if (control == null) continue;
             grid.Controls.Add(new Label { Text = p["type"]?.ToString() == "checkbox" ? "" : label, AutoSize = true, Anchor = AnchorStyles.Left });
             control.Anchor = AnchorStyles.Left | AnchorStyles.Right;
@@ -128,6 +136,8 @@ sealed class PropsPanel : UserControl
     static Control Slider(JsonObject p, Action<JsonNode> change)
     {
         double min = (double?)p["min"] ?? 0, max = (double?)p["max"] ?? 100, step = (double?)p["step"] ?? 1;
+        if (step <= 0) step = 1;      // would divide by zero
+        if (max < min) max = min;     // TrackBar.Maximum can't be below Minimum
         bool whole = min % 1 == 0 && step % 1 == 0;
         var value = (double?)p["value"] ?? min;
         var bar = new WheelSafeTrackBar { Minimum = 0, Maximum = (int)Math.Round((max - min) / step), TickStyle = TickStyle.None, Width = 130, AutoSize = false, Height = 26 };

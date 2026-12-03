@@ -34,7 +34,8 @@ static class Program
     }
 }
 
-record Settings(string? Source = null, int Fps = 30, bool Muted = true, bool Audio = true, string[]? Library = null, string Language = "tr")
+record Settings(string? Source = null, int Fps = 30, bool Muted = true, bool Audio = true, string[]? Library = null, string Language = "tr",
+    bool GameMode = true, bool PauseOnBattery = true)
 {
     static readonly string FilePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Livli", "settings.json");
@@ -115,6 +116,8 @@ sealed class WallpaperApp : ApplicationContext
     IntPtr parent;
     Point lastCursor;
     bool starting;
+    DateTime nextStartAttempt; // after a failed start, wait before retrying (no balloon every second)
+    string? lastStartError;
 
     public readonly Icon AppIcon = CreateIcon();
     public Settings Settings => settings;
@@ -193,16 +196,25 @@ sealed class WallpaperApp : ApplicationContext
                 {
                     w.UsesAudio = false;
                     if (!e.IsSuccess) return;
-                    if (props?.AllScripts() is { Length: > 0 } js) await core.ExecuteScriptAsync(js);
-                    w.UsesAudio = await core.ExecuteScriptAsync("typeof livelyAudioListener === 'function'") == "true";
+                    try
+                    {
+                        if (props?.AllScripts() is { Length: > 0 } js) await core.ExecuteScriptAsync(js);
+                        w.UsesAudio = await core.ExecuteScriptAsync("typeof livelyAudioListener === 'function'") == "true";
+                    }
+                    // The wall can be torn down mid-navigation (Explorer restart, monitor change); an async void must not throw.
+                    catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or COMException) { }
                 };
                 w.FpsScriptId = await core.AddScriptToExecuteOnDocumentCreatedAsync(PageScript(settings.Fps));
                 LoadSource(core);
             }
+            lastStartError = null;
         }
         catch (Exception ex)
         {
-            tray.ShowBalloonTip(5000, "Livli", L.T("Başlatılamadı: ", "Could not start: ") + ex.Message, ToolTipIcon.Error);
+            nextStartAttempt = DateTime.UtcNow.AddSeconds(30);
+            if (ex.Message != lastStartError) // tell once per distinct problem, not on every retry
+                tray.ShowBalloonTip(5000, "Livli", L.T("Başlatılamadı: ", "Could not start: ") + ex.Message, ToolTipIcon.Error);
+            lastStartError = ex.Message;
         }
         finally { starting = false; }
     }
@@ -225,11 +237,16 @@ sealed class WallpaperApp : ApplicationContext
         if (!Native.IsWindow(parent) || walls.Any(w => !w.Host.IsHandleCreated) ||
             !walls.Select(w => w.Device).Order().SequenceEqual(Screen.AllScreens.Select(s => s.DeviceName).Order()))
         {
+            if (DateTime.UtcNow < nextStartAttempt) return;
             Teardown();
             _ = StartAsync();
             return;
         }
-        foreach (var w in walls) _ = SetPausedAsync(w, UserPaused ||Desktop.IsCovered(w.Device));
+        var covered = Desktop.CoveredScreen();
+        bool onBattery = settings.PauseOnBattery && SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Offline;
+        // Game mode: a true fullscreen app (game, video) on any monitor pauses every wallpaper, leaving the GPU to it.
+        bool pauseAll = UserPaused || onBattery || (settings.GameMode && covered is { Fullscreen: true });
+        foreach (var w in walls) _ = SetPausedAsync(w, pauseAll || covered?.Device == w.Device);
         UpdateAudio();
     }
 
@@ -272,6 +289,8 @@ sealed class WallpaperApp : ApplicationContext
             if (w.UsesAudio && !w.Paused && w.Web.CoreWebView2 is { } core) core.PostWebMessageAsJson(json);
     }
 
+    // Called every tick without awaiting, so a resume can arrive while a pause is still capturing/suspending:
+    // after each await the pause path checks w.Paused again and undoes itself if it was cancelled.
     static async Task SetPausedAsync(Wall w, bool pause)
     {
         if (pause == w.Paused || w.Web.CoreWebView2 is not { } core) return;
@@ -281,18 +300,26 @@ sealed class WallpaperApp : ApplicationContext
             // Keep the last frame on screen as a still image, then freeze the page completely.
             using var ms = new MemoryStream();
             await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, ms);
+            if (!w.Paused) return; // resumed meanwhile
             w.Host.BackgroundImage?.Dispose();
             using (var img = Image.FromStream(ms)) w.Host.BackgroundImage = new Bitmap(img);
             w.Web.Visible = false;
             core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
             try { await core.TrySuspendAsync(); } catch (InvalidOperationException) { }
+            if (!w.Paused) Resume(w, core); // resumed while suspending: the resume ran too early, redo it
         }
-        else
-        {
-            core.Resume();
-            core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
-            w.Web.Visible = true;
-        }
+        else Resume(w, core);
+    }
+
+    static void Resume(Wall w, CoreWebView2 core)
+    {
+        core.Resume();
+        core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
+        w.Web.Visible = true;
+        // The frozen frame is hidden behind the page again: free it (a full-screen bitmap is ~10-15 MB).
+        var frame = w.Host.BackgroundImage;
+        w.Host.BackgroundImage = null;
+        frame?.Dispose();
     }
 
     void Place(Wall w)
@@ -500,6 +527,13 @@ sealed class WallpaperApp : ApplicationContext
         UpdateAudio();
     }
 
+    public void SetOptimization(bool gameMode, bool pauseOnBattery)
+    {
+        settings = settings with { GameMode = gameMode, PauseOnBattery = pauseOnBattery };
+        settings.Save();
+        Tick();
+    }
+
     public void SetUserPaused(bool on)
     {
         UserPaused = on;
@@ -589,21 +623,23 @@ static class Desktop
         return workerw;
     }
 
-    // True when the focused window is fullscreen or maximized on the given monitor, i.e. that wallpaper is hidden.
-    public static bool IsCovered(string device)
+    // The monitor whose wallpaper the focused window hides (maximized or fullscreen), or null.
+    // Fullscreen = the window covers the whole monitor, taskbar included: games, fullscreen video.
+    public static (string Device, bool Fullscreen)? CoveredScreen()
     {
         var fg = Native.GetForegroundWindow();
-        if (fg == 0) return false;
+        if (fg == 0) return null;
+        // Classify by the top-level ancestor: our own wallpaper windows live inside Progman and can become the
+        // foreground window (e.g. after a desktop click); they must not count as a fullscreen app.
         var cls = new StringBuilder(64);
-        Native.GetClassName(fg, cls, cls.Capacity);
-        if (cls.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return false;
+        Native.GetClassName(Native.GetAncestor(fg, 2 /* GA_ROOT */), cls, cls.Capacity);
+        if (cls.ToString() is "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd") return null;
 
         var screen = Screen.FromHandle(fg);
-        if (screen.DeviceName != device) return false;
-        if (Native.IsZoomed(fg)) return true;
         Native.GetWindowRect(fg, out var r);
         var b = screen.Bounds;
-        return r.Left <= b.Left && r.Top <= b.Top && r.Right >= b.Right && r.Bottom >= b.Bottom;
+        if (r.Left <= b.Left && r.Top <= b.Top && r.Right >= b.Right && r.Bottom >= b.Bottom) return (screen.DeviceName, true);
+        return Native.IsZoomed(fg) ? (screen.DeviceName, false) : null;
     }
 
     // True when the window under the cursor is the desktop itself (icons layer), not an app window.
@@ -638,6 +674,7 @@ static class Native
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] public static extern int MapWindowPoints(IntPtr from, IntPtr to, ref RECT r, int count);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
     [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
     [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] public static extern int SetWindowTheme(IntPtr hwnd, string? app, string? idList);
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out Point p);
