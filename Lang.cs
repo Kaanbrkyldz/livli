@@ -70,6 +70,9 @@ static class L
         ["Simulation"] = "Simülasyon", ["Splat Radius"] = "Sıçrama yarıçapı", ["Sunray Weight"] = "Güneş ışını ağırlığı", ["Sunrays"] = "Güneş ışınları",
         ["Velocity Diffusion"] = "Hız dağılımı", ["Visualiser"] = "Görselleştirici", ["Vorticity"] = "Girdap",
 
+        // Fluids Lite (Livli's optimized Fluids)
+        ["Optimization"] = "Optimizasyon", ["Render Scale"] = "Çizim çözünürlüğü", ["Sleep When Idle"] = "Boştayken uyu",
+
         // Koi Pond
         ["Enable Feeding on Click"] = "Tıklayınca yem ver", ["Enable Light Caustics"] = "Su ışık yansımalarını aç",
         ["Fish Avoid Cursor (Shy)"] = "Balıklar imleçten kaçsın (utangaç)", ["Fish Color Theme"] = "Balık renk teması",
