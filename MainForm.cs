@@ -44,20 +44,233 @@ static class Library
     }
 }
 
+static class Theme
+{
+    public static readonly Color Bg = Color.FromArgb(17, 17, 22), Surface = Color.FromArgb(26, 26, 33), Raised = Color.FromArgb(38, 38, 48),
+        Hover = Color.FromArgb(48, 48, 61), Line = Color.FromArgb(44, 44, 55), Accent = Color.FromArgb(124, 108, 255),
+        Accent2 = Color.FromArgb(214, 92, 255), Text = Color.FromArgb(236, 236, 242), Muted = Color.FromArgb(142, 142, 160);
+
+    public static readonly string FontName = FontFamily.Families.Any(f => f.Name == "Segoe UI Variable Text") ? "Segoe UI Variable Text" : "Segoe UI";
+
+    public static GraphicsPath Round(RectangleF r, float radius)
+    {
+        var p = new GraphicsPath();
+        float d = radius * 2;
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+
+    // Dark caption bar + border on Windows 11 (attributes are ignored on older Windows).
+    public static void DarkTitleBar(IntPtr hwnd)
+    {
+        int on = 1, caption = ColorTranslator.ToWin32(Bg), text = ColorTranslator.ToWin32(Text), border = ColorTranslator.ToWin32(Line);
+        Native.DwmSetWindowAttribute(hwnd, 20, ref on, 4);      // DWMWA_USE_IMMERSIVE_DARK_MODE
+        Native.DwmSetWindowAttribute(hwnd, 34, ref border, 4);  // DWMWA_BORDER_COLOR
+        Native.DwmSetWindowAttribute(hwnd, 35, ref caption, 4); // DWMWA_CAPTION_COLOR
+        Native.DwmSetWindowAttribute(hwnd, 36, ref text, 4);    // DWMWA_TEXT_COLOR
+    }
+
+    // Dark look for stock WinForms controls (they don't follow the parent's colors on their own).
+    public static void Apply(Control root)
+    {
+        foreach (Control c in root.Controls)
+        {
+            switch (c)
+            {
+                case Button b when b.Tag as string != "color":
+                    bool primary = b.Tag as string == "primary";
+                    b.FlatStyle = FlatStyle.Flat;
+                    b.BackColor = primary ? Accent : Raised;
+                    b.ForeColor = Color.White;
+                    b.FlatAppearance.BorderSize = 0;
+                    b.FlatAppearance.MouseOverBackColor = primary ? Accent2 : Hover;
+                    b.FlatAppearance.MouseDownBackColor = Accent;
+                    b.Cursor = Cursors.Hand;
+                    break;
+                case ComboBox cb:
+                    cb.FlatStyle = FlatStyle.Flat;
+                    cb.BackColor = Raised;
+                    cb.ForeColor = Text;
+                    cb.DrawMode = DrawMode.OwnerDrawFixed; // DropDownList ignores BackColor unless we draw the items
+                    cb.ItemHeight = 22;
+                    cb.DrawItem -= DrawComboItem;
+                    cb.DrawItem += DrawComboItem;
+                    DarkScrollbars(cb);
+                    break;
+                case CheckBox ch:
+                    ch.FlatStyle = FlatStyle.Flat;
+                    ch.FlatAppearance.BorderColor = Muted;
+                    ch.FlatAppearance.CheckedBackColor = Accent;
+                    ch.FlatAppearance.MouseOverBackColor = Raised;
+                    ch.Cursor = Cursors.Hand;
+                    break;
+                case TextBox t:
+                    t.BorderStyle = BorderStyle.FixedSingle;
+                    t.BackColor = Raised;
+                    t.ForeColor = Text;
+                    break;
+                case TrackBar tb:
+                    tb.BackColor = tb.Parent?.BackColor ?? Surface;
+                    break;
+            }
+            if (c is ScrollableControl { AutoScroll: true }) DarkScrollbars(c);
+            Apply(c);
+        }
+    }
+
+    static void DarkScrollbars(Control c)
+    {
+        if (c.IsHandleCreated) Native.SetWindowTheme(c.Handle, "DarkMode_Explorer", null);
+        else c.HandleCreated += (_, _) => Native.SetWindowTheme(c.Handle, "DarkMode_Explorer", null);
+    }
+
+    static void DrawComboItem(object? sender, DrawItemEventArgs e)
+    {
+        if (sender is not ComboBox cb || e.Index < 0) return;
+        bool highlighted = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
+        using var bg = new SolidBrush(highlighted ? Accent : Raised);
+        e.Graphics.FillRectangle(bg, e.Bounds);
+        var r = e.Bounds;
+        r.Inflate(-6, 0);
+        TextRenderer.DrawText(e.Graphics, cb.GetItemText(cb.Items[e.Index]), cb.Font, r, Text,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+    }
+
+    // Context menus in the window's colors.
+    public static readonly ToolStripRenderer MenuRenderer = new ToolStripProfessionalRenderer(new MenuColors()) { RoundedEdges = false };
+
+    sealed class MenuColors : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground => Raised;
+        public override Color ImageMarginGradientBegin => Raised;
+        public override Color ImageMarginGradientMiddle => Raised;
+        public override Color ImageMarginGradientEnd => Raised;
+        public override Color MenuBorder => Line;
+        public override Color MenuItemBorder => Accent;
+        public override Color MenuItemSelected => Hover;
+        public override Color SeparatorDark => Line;
+        public override Color SeparatorLight => Line;
+    }
+}
+
+// One wallpaper in the library grid, drawn by hand: rounded corners, cover-cropped thumbnail, hover and "active" states.
+sealed class WallpaperCard : Control
+{
+    public const int W = 232, ThumbH = 130, H = ThumbH + 46;
+    public readonly LibraryItem Item;
+    readonly Image? thumb;
+    bool selected, hover;
+
+    public WallpaperCard(LibraryItem item, bool selected)
+    {
+        Item = item;
+        this.selected = selected;
+        thumb = LoadThumb(item.Thumbnail);
+        SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        Size = new Size(W, H);
+        Margin = new Padding(8);
+        Cursor = Cursors.Hand;
+        Font = new Font(Theme.FontName, 9.75f, FontStyle.Bold);
+        AccessibleName = item.Title;
+        AccessibleRole = AccessibleRole.PushButton;
+    }
+
+    public bool Selected
+    {
+        get => selected;
+        set { if (selected != value) { selected = value; Invalidate(); } }
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        g.Clear(Parent?.BackColor ?? Theme.Bg);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+
+        var card = new RectangleF(1, 1, Width - 3, Height - 3);
+        using var shape = Theme.Round(card, 12);
+        using (var fill = new SolidBrush(hover ? Theme.Raised : Theme.Surface)) g.FillPath(fill, shape);
+
+        // Thumbnail, clipped to the card's rounded top.
+        var thumbRect = new RectangleF(card.X, card.Y, card.Width, ThumbH);
+        g.SetClip(shape);
+        if (thumb != null) g.DrawImage(thumb, thumbRect);
+        else
+        {
+            using var grad = new LinearGradientBrush(thumbRect, Theme.Accent, Theme.Accent2, 35f);
+            g.FillRectangle(grad, thumbRect);
+            using var big = new Font(Theme.FontName, 34f, FontStyle.Bold);
+            TextRenderer.DrawText(g, Item.Title[..1].ToUpperInvariant(), big, Rectangle.Round(thumbRect), Color.FromArgb(235, 255, 255, 255),
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+        if (hover && !selected)
+            using (var veil = new SolidBrush(Color.FromArgb(28, 255, 255, 255))) g.FillRectangle(veil, thumbRect);
+        g.ResetClip();
+
+        var titleRect = new Rectangle(14, ThumbH + 2, Width - 28, H - ThumbH - 6);
+        TextRenderer.DrawText(g, Item.Title, Font, titleRect, selected ? Color.White : Theme.Text,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+
+        if (selected)
+        {
+            using var pen = new Pen(Theme.Accent, 2.5f);
+            g.DrawPath(pen, shape);
+            // "AKTİF" pill on the thumbnail.
+            using var pillFont = new Font(Theme.FontName, 7.5f, FontStyle.Bold);
+            var size = TextRenderer.MeasureText("AKTİF", pillFont);
+            var pill = new RectangleF(10, 10, size.Width + 12, size.Height + 4);
+            using var pillPath = Theme.Round(pill, pill.Height / 2);
+            using (var pb = new SolidBrush(Theme.Accent)) g.FillPath(pb, pillPath);
+            TextRenderer.DrawText(g, "AKTİF", pillFont, Rectangle.Round(pill), Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) { thumb?.Dispose(); Font.Dispose(); }
+        base.Dispose(disposing);
+    }
+
+    // Static, cover-cropped copy at card size: no file lock, no animated GIF ticking, little memory.
+    static Image? LoadThumb(string? path)
+    {
+        if (path == null) return null;
+        try
+        {
+            using var img = Image.FromStream(new MemoryStream(File.ReadAllBytes(path)));
+            float scale = Math.Max((float)W / img.Width, (float)ThumbH / img.Height);
+            float sw = W / scale, sh = ThumbH / scale;
+            var src = new RectangleF((img.Width - sw) / 2, (img.Height - sh) / 2, sw, sh);
+            var bmp = new Bitmap(W, ThumbH);
+            using var g = Graphics.FromImage(bmp);
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.DrawImage(img, new RectangleF(0, 0, W, ThumbH), src, GraphicsUnit.Pixel);
+            return bmp;
+        }
+        catch (Exception e) when (e is IOException or ArgumentException or OutOfMemoryException) { return null; } // missing or not an image
+    }
+}
+
 // The app window. Closing it frees it; the wallpaper keeps running from the tray.
 sealed class MainForm : Form
 {
-    static readonly Color Bg = Color.FromArgb(22, 22, 27), Surface = Color.FromArgb(32, 32, 39),
-        Raised = Color.FromArgb(46, 46, 56), Accent = Color.FromArgb(108, 132, 255), Muted = Color.FromArgb(150, 150, 165);
-    const int CardW = 210, ThumbH = 118;
-
     readonly WallpaperApp app;
-    readonly FlowLayoutPanel grid = new() { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(14, 4, 14, 14), BackColor = Bg };
+    readonly FlowLayoutPanel grid = new() { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(16, 4, 16, 16), BackColor = Theme.Bg };
     readonly Panel propsHost = new() { Dock = DockStyle.Fill };
-    readonly Label currentTitle = new() { Dock = DockStyle.Top, Height = 34, Font = new Font("Segoe UI Semibold", 13f), AutoEllipsis = true };
-    readonly ComboBox fps = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 140 };
+    readonly Label count = new() { AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(0, 12, 28, 0) };
+    readonly Label currentTitle = new() { Dock = DockStyle.Top, Height = 36, AutoEllipsis = true };
+    readonly ComboBox fps = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 150 };
     readonly CheckBox muted = Check("Sesi kapat"), audio = Check("Müziğe tepki ver"), paused = Check("Duraklat"), autostart = Check("Windows ile başlat");
     readonly Button updateButton;
+    string[] shownPaths = [];
     bool loading;
 
     public MainForm(WallpaperApp app)
@@ -65,43 +278,50 @@ sealed class MainForm : Form
         this.app = app;
         Text = "Livli";
         Icon = app.AppIcon;
-        Size = new Size(1180, 720);
-        MinimumSize = new Size(820, 520);
+        Size = new Size(1240, 760);
+        MinimumSize = new Size(860, 560);
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = Bg;
-        ForeColor = Color.FromArgb(230, 230, 236);
-        Font = new Font("Segoe UI", 9.5f);
+        BackColor = Theme.Bg;
+        ForeColor = Theme.Text;
+        Font = new Font(Theme.FontName, 9.75f);
+        currentTitle.Font = new Font(Theme.FontName, 14f, FontStyle.Bold);
 
-        // Header: title + add buttons.
-        var header = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 56, Padding = new Padding(20, 14, 14, 0), BackColor = Bg, WrapContents = false };
-        header.Controls.Add(new Label { Text = "Kütüphane", Font = new Font("Segoe UI Semibold", 15f), AutoSize = true, Margin = new Padding(0, 0, 24, 0) });
-        header.Controls.Add(Btn("+ Klasör ekle", AddFolder));
-        header.Controls.Add(Btn("+ HTML dosyası ekle", AddFile));
+        // Header: title, count, add buttons.
+        var header = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 66, Padding = new Padding(24, 16, 16, 0), BackColor = Theme.Bg, WrapContents = false };
+        header.Controls.Add(new Label { Text = "Kütüphane", Font = new Font(Theme.FontName, 17f, FontStyle.Bold), AutoSize = true, Margin = new Padding(0, 0, 10, 0) });
+        header.Controls.Add(count);
+        header.Controls.Add(Btn("+  Klasör ekle", AddFolder));
+        header.Controls.Add(Btn("+  HTML dosyası ekle", AddFile));
 
-        // Right side: general settings on top, the wallpaper's own settings below.
-        var side = new Panel { Dock = DockStyle.Right, Width = 360, BackColor = Surface, Padding = new Padding(18, 14, 10, 14) };
-        var general = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(0, 6, 0, 10) };
+        // Right side: what's active, general settings, the wallpaper's own settings, update/quit.
+        var side = new Panel { Dock = DockStyle.Right, Width = 380, BackColor = Theme.Surface, Padding = new Padding(22, 18, 12, 16) };
+        var general = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(0, 4, 0, 12) };
         general.Controls.Add(Caption("GENEL"));
         var fpsRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 2, 0, 6) };
-        fpsRow.Controls.Add(new Label { Text = "FPS sınırı", AutoSize = true, Margin = new Padding(0, 6, 12, 0) });
+        fpsRow.Controls.Add(new Label { Text = "FPS sınırı", AutoSize = true, Margin = new Padding(0, 7, 14, 0) });
         fps.Items.AddRange(["15", "30", "60 (sınırsız)"]);
         fpsRow.Controls.Add(fps);
         general.Controls.Add(fpsRow);
         general.Controls.AddRange([muted, audio, paused, autostart]);
-        var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(0, 8, 0, 0) };
+
+        var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(0, 12, 0, 0) };
         updateButton = Btn("", () => _ = UpdateClickedAsync());
         bottom.Controls.Add(updateButton);
         bottom.Controls.Add(Btn("Livli'den çık", app.Quit));
         bottom.Controls.Add(new Label
         {
             Text = $"{Updater.CurrentText}  ·  Pencereyi kapatınca duvar kağıdı arka planda çalışmaya devam eder.",
-            ForeColor = Muted, AutoSize = true, MaximumSize = new Size(320, 0), Margin = new Padding(0, 8, 0, 0),
+            ForeColor = Theme.Muted, AutoSize = true, MaximumSize = new Size(340, 0), Margin = new Padding(0, 10, 0, 0),
         });
-        RefreshUpdate();
+
         side.Controls.Add(propsHost);
         side.Controls.Add(Caption("DUVAR KAĞIDI AYARLARI", DockStyle.Top));
+        side.Controls.Add(Separator());
         side.Controls.Add(general);
+        side.Controls.Add(Separator());
         side.Controls.Add(currentTitle);
+        side.Controls.Add(Caption("ŞU AN", DockStyle.Top));
+        side.Controls.Add(Separator(DockStyle.Bottom));
         side.Controls.Add(bottom);
 
         Controls.Add(grid);
@@ -114,7 +334,14 @@ sealed class MainForm : Form
         paused.CheckedChanged += (_, _) => { if (!loading) app.SetUserPaused(paused.Checked); };
         autostart.CheckedChanged += (_, _) => { if (!loading) Autostart.Set(autostart.Checked); };
 
+        RefreshUpdate();
         RefreshAll();
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        Theme.DarkTitleBar(Handle);
     }
 
     // Re-read everything from the app (called after the wallpaper or settings change elsewhere, e.g. the tray).
@@ -132,8 +359,13 @@ sealed class MainForm : Form
         RefreshProps();
     }
 
-    public void RefreshUpdate() =>
+    public void RefreshUpdate()
+    {
+        bool available = app.AvailableUpdate != null;
         updateButton.Text = app.AvailableUpdate is { } u ? $"Güncelle ({u.Tag})" : "Güncellemeleri denetle";
+        updateButton.Tag = available ? "primary" : null;
+        Theme.Apply(updateButton.Parent ?? updateButton);
+    }
 
     // First click checks GitHub; when a newer version exists the same button installs it.
     async Task UpdateClickedAsync()
@@ -167,13 +399,25 @@ sealed class MainForm : Form
 
     void RefreshLibrary()
     {
-        grid.SuspendLayout();
-        DisposeChildren(grid);
         var items = Library.Load(app.Settings.Library ?? []);
-        foreach (var item in items) grid.Controls.Add(Card(item));
-        if (items.Count == 0)
-            grid.Controls.Add(new Label { Text = "Henüz duvar kağıdı yok. Yukarıdan bir klasör ya da HTML dosyası ekle.", ForeColor = Muted, AutoSize = true, Margin = new Padding(6) });
-        grid.ResumeLayout();
+        var paths = items.Select(i => i.Path).ToArray();
+        if (paths.SequenceEqual(shownPaths))
+        {
+            // Same library, only the active wallpaper changed: no need to reload thumbnails.
+            foreach (var card in grid.Controls.OfType<WallpaperCard>()) card.Selected = SamePath(card.Item.Path, app.Settings.Source);
+        }
+        else
+        {
+            shownPaths = paths;
+            grid.SuspendLayout();
+            DisposeChildren(grid);
+            foreach (var item in items) grid.Controls.Add(Card(item));
+            if (items.Count == 0)
+                grid.Controls.Add(new Label { Text = "Henüz duvar kağıdı yok. Yukarıdan bir klasör ya da HTML dosyası ekle.", ForeColor = Theme.Muted, AutoSize = true, Margin = new Padding(8) });
+            grid.ResumeLayout();
+        }
+        count.Text = $"{items.Count} duvar kağıdı";
+
         var current = items.FirstOrDefault(i => SamePath(i.Path, app.Settings.Source));
         currentTitle.Text = current?.Title ?? app.Settings.Source switch
         {
@@ -188,46 +432,21 @@ sealed class MainForm : Form
         DisposeChildren(propsHost);
         Control content = app.Props is { } props
             ? new PropsPanel(props, app.SendToPages, () => { app.ResetProps(); RefreshProps(); }) { Dock = DockStyle.Fill }
-            : new Label { Text = "Bu duvar kağıdının ayarı yok.", ForeColor = Muted, Dock = DockStyle.Top, Height = 30 };
+            : new Label { Text = "Bu duvar kağıdının ayarı yok.", ForeColor = Theme.Muted, Dock = DockStyle.Top, Height = 30 };
         propsHost.Controls.Add(content);
-        Theme(content);
+        Theme.Apply(propsHost);
     }
 
-    Control Card(LibraryItem item)
+    WallpaperCard Card(LibraryItem item)
     {
-        bool selected = SamePath(item.Path, app.Settings.Source);
-        var card = new Panel { Size = new Size(CardW, ThumbH + 40), Margin = new Padding(6), Padding = new Padding(2), BackColor = selected ? Accent : Surface, Cursor = Cursors.Hand };
-        var pic = new PictureBox { Dock = DockStyle.Top, Height = ThumbH, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Black, Image = LoadThumb(item.Thumbnail) };
-        var title = new Label { Dock = DockStyle.Fill, Text = item.Title, TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding(8, 0, 4, 0), AutoEllipsis = true, BackColor = selected ? Accent : Surface };
-        card.Controls.Add(title);
-        card.Controls.Add(pic);
-
-        void Apply(object? s, EventArgs e) { if (e is MouseEventArgs { Button: MouseButtons.Left }) app.SetSource(item.Path); }
-        foreach (var c in new Control[] { card, pic, title }) c.Click += Apply;
-
-        var menu = new ContextMenuStrip();
+        var card = new WallpaperCard(item, SamePath(item.Path, app.Settings.Source));
+        card.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) app.SetSource(item.Path); };
+        var menu = new ContextMenuStrip { Renderer = Theme.MenuRenderer, ForeColor = Theme.Text, ShowImageMargin = false };
         menu.Items.Add("Klasörünü aç", null, (_, _) =>
             System.Diagnostics.Process.Start("explorer.exe", Directory.Exists(item.Path) ? $"\"{item.Path}\"" : $"/select,\"{item.Path}\""));
         if (item.UserAdded) menu.Items.Add("Listeden kaldır", null, (_, _) => app.RemoveFromLibrary(item.Path));
-        card.ContextMenuStrip = pic.ContextMenuStrip = title.ContextMenuStrip = menu;
+        card.ContextMenuStrip = menu;
         return card;
-    }
-
-    // Small static copy of the thumbnail: no file lock, no animated GIF ticking in the background.
-    static Image? LoadThumb(string? path)
-    {
-        if (path == null) return null;
-        try
-        {
-            using var img = Image.FromStream(new MemoryStream(File.ReadAllBytes(path)));
-            var h = Math.Max(1, CardW * img.Height / Math.Max(1, img.Width));
-            var bmp = new Bitmap(CardW, h);
-            using var g = Graphics.FromImage(bmp);
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.DrawImage(img, 0, 0, CardW, h);
-            return bmp;
-        }
-        catch (Exception e) when (e is IOException or ArgumentException or OutOfMemoryException) { return null; } // missing or not an image
     }
 
     void AddFolder()
@@ -245,7 +464,7 @@ sealed class MainForm : Form
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        Theme(this);
+        Theme.Apply(this);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -258,51 +477,25 @@ sealed class MainForm : Form
 
     static void DisposeChildren(Control parent)
     {
-        foreach (var c in parent.Controls.Cast<Control>().ToList())
-        {
-            foreach (var pic in c.Controls.OfType<PictureBox>()) pic.Image?.Dispose();
-            c.Dispose();
-        }
+        foreach (var c in parent.Controls.Cast<Control>().ToList()) c.Dispose();
     }
 
-    static CheckBox Check(string text) => new() { Text = text, AutoSize = true, Margin = new Padding(0, 4, 0, 4) };
+    static CheckBox Check(string text) => new() { Text = text, AutoSize = true, Margin = new Padding(0, 5, 0, 5) };
 
     static Label Caption(string text, DockStyle dock = DockStyle.None) =>
-        new() { Text = text, ForeColor = Muted, Font = new Font("Segoe UI Semibold", 8.5f), AutoSize = dock == DockStyle.None, Dock = dock, Height = 26, Margin = new Padding(0, 0, 0, 6) };
+        new() { Text = text, ForeColor = Theme.Muted, Font = new Font(Theme.FontName, 8.25f, FontStyle.Bold), AutoSize = dock == DockStyle.None, Dock = dock, Height = 24, Margin = new Padding(0, 0, 0, 6) };
+
+    static Control Separator(DockStyle dock = DockStyle.Top)
+    {
+        var wrap = new Panel { Dock = dock, Height = 17, Padding = new Padding(0, 8, 10, 8) };
+        wrap.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Theme.Line });
+        return wrap;
+    }
 
     static Button Btn(string text, Action click)
     {
-        var b = new Button { Text = text, AutoSize = true, Padding = new Padding(8, 2, 8, 2), Margin = new Padding(0, 0, 8, 0) };
+        var b = new Button { Text = text, AutoSize = true, Height = 34, Padding = new Padding(10, 3, 10, 3), Margin = new Padding(0, 0, 8, 0) };
         b.Click += (_, _) => click();
         return b;
-    }
-
-    // Dark look for the stock WinForms controls (they don't follow the parent's colors on their own).
-    static void Theme(Control root)
-    {
-        foreach (Control c in root.Controls)
-        {
-            switch (c)
-            {
-                case Button b when b.Tag as string != "color":
-                    b.FlatStyle = FlatStyle.Flat;
-                    b.BackColor = Raised;
-                    b.ForeColor = Color.White;
-                    b.FlatAppearance.BorderColor = Raised;
-                    b.FlatAppearance.MouseOverBackColor = Accent;
-                    break;
-                case ComboBox cb:
-                    cb.FlatStyle = FlatStyle.Flat;
-                    cb.BackColor = Raised;
-                    cb.ForeColor = Color.White;
-                    break;
-                case TextBox t:
-                    t.BorderStyle = BorderStyle.FixedSingle;
-                    t.BackColor = Raised;
-                    t.ForeColor = Color.White;
-                    break;
-            }
-            Theme(c);
-        }
     }
 }
