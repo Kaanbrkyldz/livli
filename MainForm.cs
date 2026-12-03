@@ -372,8 +372,9 @@ sealed class MainForm : Form
     readonly FlowLayoutPanel libraryGrid = Grid(), galleryGrid = Grid();
     readonly Panel propsHost = new() { Dock = DockStyle.Fill };
     readonly Label count = new() { AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(0, 12, 20, 0) };
-    readonly Label meter = new() { AutoSize = true, ForeColor = Theme.Muted, Margin = new Padding(16, 12, 0, 0) };
-    readonly Label libraryTab, galleryTab;
+    readonly Label meter = new() { AutoSize = true, ForeColor = Theme.Muted };
+    readonly Label libraryTab, galleryTab, settingsTab;
+    readonly FlowLayoutPanel settingsPage = new() { Dock = DockStyle.Fill, AutoScroll = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(28, 8, 16, 16), BackColor = Theme.Bg };
     readonly Control addButtons;
     readonly Label currentTitle = new() { Dock = DockStyle.Top, Height = 36, AutoEllipsis = true };
     readonly DarkCombo target = new() { Width = 210 }, fps = new() { Width = 160 }, language = new() { Width = 160 };
@@ -407,17 +408,19 @@ sealed class MainForm : Form
 
         // Header: tabs, count, add buttons, Livli's own load.
         var header = new FlowLayoutPanel { Dock = DockStyle.Top, Height = 66, Padding = new Padding(24, 16, 16, 0), BackColor = Theme.Bg, WrapContents = false };
-        libraryTab = Tab(L.T("Kütüphane", "Library"), () => ShowTab(gallery: false));
-        galleryTab = Tab(L.T("Keşfet", "Discover"), () => ShowTab(gallery: true));
+        libraryTab = Tab(L.T("Kütüphane", "Library"), () => ShowTab(Page.Library));
+        galleryTab = Tab(L.T("Keşfet", "Discover"), () => ShowTab(Page.Gallery));
+        settingsTab = Tab(L.T("Ayarlar", "Settings"), () => ShowTab(Page.Settings));
         var buttons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
         buttons.Controls.Add(Btn(L.T("+  Klasör ekle", "+  Add folder"), AddFolder));
         buttons.Controls.Add(Btn(L.T("+  Dosya ekle", "+  Add file"), AddFile));
         addButtons = buttons;
-        header.Controls.AddRange([libraryTab, galleryTab, count, buttons, meter]);
+        header.Controls.AddRange([libraryTab, galleryTab, settingsTab, count, buttons]);
 
-        // Right side: target monitor, what's on it, general + optimization settings, the wallpaper's own settings, update/quit.
+        // Right side: target monitor, what's on it, the wallpaper's own settings, Livli's load, update/quit.
         var side = new Panel { Dock = DockStyle.Right, Width = 380, BackColor = Theme.Surface, Padding = new Padding(22, 18, 12, 16) };
-        var general = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(0, 4, 0, 12) };
+        // App-wide settings live on their own page so the wallpaper's settings get the whole side panel.
+        var general = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Padding = new Padding(0, 4, 0, 12) };
         general.Controls.Add(Caption(L.T("GENEL", "GENERAL")));
         fps.Items.AddRange(["15", "30", L.T("60 (sınırsız)", "60 (unlimited)")]);
         language.Items.AddRange(["Türkçe", "English"]);
@@ -434,7 +437,13 @@ sealed class MainForm : Form
             ForeColor = Theme.Muted, AutoSize = true, MaximumSize = new Size(330, 0), Margin = new Padding(0, 2, 0, 0),
         });
 
+        settingsPage.Controls.Add(general);
+
         var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(0, 12, 0, 0) };
+        meter.Margin = new Padding(0, 0, 0, 10);
+        meter.Text = L.T("Livli kaynak kullanımı ölçülüyor...", "Measuring Livli's resource use...");
+        bottom.Controls.Add(meter);
+        bottom.SetFlowBreak(meter, true);
         updateButton = Btn("", () => _ = UpdateClickedAsync());
         bottom.Controls.Add(updateButton);
         bottom.Controls.Add(Btn(L.T("Livli'den çık", "Quit Livli"), app.Quit));
@@ -450,15 +459,14 @@ sealed class MainForm : Form
         side.Controls.Add(propsHost);
         side.Controls.Add(Caption(L.T("DUVAR KAĞIDI AYARLARI", "WALLPAPER SETTINGS"), DockStyle.Top));
         side.Controls.Add(Separator());
-        side.Controls.Add(general);
-        side.Controls.Add(Separator());
         side.Controls.Add(currentTitle);
         side.Controls.Add(targetRow);
         side.Controls.Add(Caption(L.T("ŞU AN", "NOW SHOWING"), DockStyle.Top));
         side.Controls.Add(Separator(DockStyle.Bottom));
         side.Controls.Add(bottom);
 
-        galleryGrid.Visible = false;
+        galleryGrid.Visible = settingsPage.Visible = false;
+        Controls.Add(settingsPage);
         Controls.Add(galleryGrid);
         Controls.Add(libraryGrid);
         Controls.Add(header);
@@ -478,7 +486,7 @@ sealed class MainForm : Form
 
         RefreshUpdate();
         RefreshAll();
-        ShowTab(gallery: false);
+        ShowTab(Page.Library);
     }
 
     protected override void OnHandleCreated(EventArgs e)
@@ -512,17 +520,20 @@ sealed class MainForm : Form
     }
 
     public void ShowStats(SystemMonitor.Stats s) =>
-        meter.Text = $"Livli  ·  CPU %{s.LivliCpu:0.0}  ·  GPU %{s.LivliGpu:0}  ·  RAM {s.LivliRamMb:0} MB";
+        meter.Text = L.T("Livli şu an", "Livli now") + $"  ·  CPU %{s.LivliCpu:0.0}  ·  GPU %{s.LivliGpu:0}  ·  RAM {s.LivliRamMb:0} MB";
 
-    void ShowTab(bool gallery)
+    enum Page { Library, Gallery, Settings }
+
+    void ShowTab(Page page)
     {
-        libraryGrid.Visible = !gallery;
-        galleryGrid.Visible = gallery;
-        addButtons.Visible = !gallery;
-        count.Visible = !gallery;
-        libraryTab.ForeColor = gallery ? Theme.Muted : Theme.Text;
-        galleryTab.ForeColor = gallery ? Theme.Text : Theme.Muted;
-        if (gallery && !galleryLoaded) _ = LoadGalleryAsync();
+        libraryGrid.Visible = page == Page.Library;
+        galleryGrid.Visible = page == Page.Gallery;
+        settingsPage.Visible = page == Page.Settings;
+        addButtons.Visible = count.Visible = page == Page.Library;
+        libraryTab.ForeColor = page == Page.Library ? Theme.Text : Theme.Muted;
+        galleryTab.ForeColor = page == Page.Gallery ? Theme.Text : Theme.Muted;
+        settingsTab.ForeColor = page == Page.Settings ? Theme.Text : Theme.Muted;
+        if (page == Page.Gallery && !galleryLoaded) _ = LoadGalleryAsync();
     }
 
     public void RefreshUpdate()
