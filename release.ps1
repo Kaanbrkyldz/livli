@@ -1,4 +1,4 @@
-# Yeni sürüm yayımlar: Livli.exe'yi derler, kodu GitHub'a gönderir ve "v<sürüm>" release'ini oluşturur.
+﻿# Yeni sürüm yayımlar: Livli.exe'yi derler, kodu GitHub'a gönderir ve "v<sürüm>" release'ini oluşturur.
 # Arkadaşların Livli'si bunu "Güncellemeleri denetle" ile (ve açılışta kendiliğinden) görür.
 # Kullanım:  .\release.ps1 1.0.1 "Neler değişti"
 param(
