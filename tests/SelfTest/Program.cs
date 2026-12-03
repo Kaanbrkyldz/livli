@@ -1,0 +1,49 @@
+using System.Diagnostics;
+using Livli;
+
+const int Rate = 48000;
+float[] Sine(double hz, double amp) =>
+    Enumerable.Range(0, AudioSpectrum.Size).Select(i => (float)(amp * Math.Sin(2 * Math.PI * hz * i / Rate))).ToArray();
+
+var s = new AudioSpectrum();
+
+// A tone exactly on FFT bin 11 must light band 10 (band b = bin b+1) and nothing far away.
+var bands = s.Compute(Sine(11.0 * Rate / AudioSpectrum.Size, 0.5));
+int peak = Array.IndexOf(bands, bands.Max());
+Check(peak == 10, $"peak band {peak}, expected 10");
+Check(bands[10] > 0.6f && bands[10] <= 1f, $"band 10 = {bands[10]}, expected ~0.7");
+Check(bands[60] < 0.05f, $"band 60 = {bands[60]}, expected ~0 for a pure low tone");
+
+// Silence afterwards: values fall gradually (VU-meter decay), never jump up.
+var before = bands[10];
+var after = s.Compute(new float[AudioSpectrum.Size])[10];
+Check(after < before && after > before * 0.7f, $"decay {before} -> {after}, expected x0.8");
+
+// Full-scale sine stays within 0..1.
+s.Reset();
+Check(s.Compute(Sine(1000, 1.0)).All(v => v >= 0 && v <= 1), "values out of 0..1");
+
+// Speed: one frame must be far below a 30 fps budget (33 ms).
+var sw = Stopwatch.StartNew();
+var tone = Sine(440, 0.3);
+for (int i = 0; i < 1000; i++) s.Compute(tone);
+Console.WriteLine($"ok: peak band {peak}, {sw.Elapsed.TotalMilliseconds / 1000:0.000} ms per frame");
+
+// Updater: this test build is v1.0.0.
+Updater.Release? Rel(string tag, string asset = "Livli.exe", string digest = "\"sha256:ABC\"") =>
+    Updater.Parse(System.Text.Json.JsonDocument.Parse(
+        $$"""{"tag_name":"{{tag}}","assets":[{"name":"{{asset}}","size":42,"browser_download_url":"https://x/Livli.exe","digest":{{digest}}}]}""").RootElement);
+Check(Updater.CurrentText == "v1.0.0", $"current {Updater.CurrentText}");
+Check(Rel("v1.0.0") == null, "same version must not update");
+Check(Rel("v0.9.9") == null, "older version must not update");
+Check(Rel("v1.0.1") is { Size: 42, Sha256: "ABC" }, "newer patch must update with size and hash");
+Check(Rel("v1.1") != null && Rel("1.0.10") != null, "v1.1 and 1.0.10 are newer");
+Check(Rel("v2.0.0", asset: "Other.zip") == null, "release without Livli.exe is ignored");
+Check(Rel("v2.0.0", digest: "null") is { Sha256: null }, "missing digest is allowed (size still checked)");
+Check(Rel("latest") == null, "non-version tag is ignored");
+Console.WriteLine("ok: updater version checks");
+
+static void Check(bool ok, string message)
+{
+    if (!ok) { Console.Error.WriteLine("FAIL: " + message); Environment.Exit(1); }
+}

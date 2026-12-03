@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>html,body{margin:0;height:100%;background:#0b0f1a;overflow:hidden}canvas{display:block}</style>
+<canvas id="c"></canvas>
+<script>
+const c = document.getElementById("c"), g = c.getContext("2d");
+const fit = () => { c.width = innerWidth; c.height = innerHeight; };
+addEventListener("resize", fit); fit();
+const dots = Array.from({ length: 120 }, () => ({ x: Math.random(), y: Math.random(), r: 1 + Math.random() * 3, s: 0.02 + Math.random() * 0.05 }));
+function draw(t) {
+  g.fillStyle = "#0b0f1a"; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = "#7aa2ff";
+  for (const d of dots) {
+    const y = (d.y + t * d.s / 1000) % 1;
+    g.beginPath(); g.arc(d.x * c.width + Math.sin(t / 2000 + d.x * 9) * 20, y * c.height, d.r, 0, 7); g.fill();
+  }
+  g.font = "bold 48px sans-serif"; g.fillStyle = "#ffffff22"; g.fillText("Livli", 40, c.height - 60);
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>
