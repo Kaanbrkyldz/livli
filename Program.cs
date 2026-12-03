@@ -86,6 +86,7 @@ sealed class Wall(string device)
     public readonly WebView2 Web = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.Black };
     public string? FpsScriptId;
     public string? Source;   // the wallpaper shown on this monitor
+    public string? HostName; // virtual host currently mapped to the wallpaper's folder
     public bool Paused;
     public bool UsesAudio;   // page defines livelyAudioListener
     public bool UsesTrack;   // ... livelyCurrentTrack
@@ -421,9 +422,17 @@ sealed class WallpaperApp : ApplicationContext
         if (IsWebUrl(file)) { core.Navigate(file); return; }
 
         // Serve the folder over a virtual https host so fetch()/modules work like on a real site (file:// blocks them).
-        core.SetVirtualHostNameToFolderMapping("livli.local", folder, CoreWebView2HostResourceAccessKind.Allow);
-        core.Navigate("https://livli.local/" + string.Join('/', file.Split('/', '\\').Select(Uri.EscapeDataString)));
+        // One host per folder: wallpapers often share file names (script.js, style.css), and with a shared host the
+        // browser cache handed one wallpaper another's files (Koi Pond came up black with Animated Clock's script).
+        var host = HostFor(folder);
+        if (w.HostName != null && w.HostName != host) core.ClearVirtualHostNameToFolderMapping(w.HostName);
+        core.SetVirtualHostNameToFolderMapping(host, folder, CoreWebView2HostResourceAccessKind.Allow);
+        w.HostName = host;
+        core.Navigate($"https://{host}/" + string.Join('/', file.Split('/', '\\').Select(Uri.EscapeDataString)));
     }
+
+    internal static string HostFor(string folder) =>
+        "w" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(folder).ToLowerInvariant())))[..16].ToLowerInvariant() + ".livli.local";
 
     static void ShowMessage(CoreWebView2 core, string html) =>
         core.NavigateToString("<body style='background:#111;color:#888;font:20px sans-serif;display:grid;place-items:center;height:100vh;margin:0;text-align:center'>" +

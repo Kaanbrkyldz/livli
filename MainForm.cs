@@ -628,7 +628,8 @@ sealed class MainForm : Form
     WallpaperCard LibraryCard(LibraryItem item)
     {
         var card = new WallpaperCard(item.Title, WallpaperCard.LoadThumb(item.Thumbnail)) { Tag = item };
-        card.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) app.SetSource(item.Path, Target); };
+        // MouseDown, not Click: the click that activates an inactive window can lose its button-up.
+        card.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) app.SetSource(item.Path, Target); };
         var menu = new ContextMenuStrip { Renderer = Theme.MenuRenderer, ForeColor = Theme.Text, ShowImageMargin = false };
         menu.Items.Add(L.T("Klasörünü aç", "Open folder"), null, (_, _) =>
             System.Diagnostics.Process.Start("explorer.exe", Directory.Exists(item.Path) ? $"\"{item.Path}\"" : $"/select,\"{item.Path}\""));
@@ -669,19 +670,23 @@ sealed class MainForm : Form
     {
         var card = new WallpaperCard(item.Title, null) { Tag = item };
         MarkInstalled(card);
-        card.MouseClick += async (_, e) =>
+        card.MouseDown += async (_, e) =>
         {
             if (e.Button != MouseButtons.Left || card.Status?.EndsWith('%') == true) return; // already downloading
             if (Installed(item) is { } existing) { app.SetSource(existing.Path, Target); return; }
+            // Progress reports are posted to the UI queue and can land after the install finished: ignore late ones.
+            bool finished = false;
             try
             {
-                var dir = await Gallery.InstallAsync(item, new Progress<int>(p => card.Status = L.T($"İndiriliyor %{p}", $"Downloading {p}%")));
+                var dir = await Gallery.InstallAsync(item, new Progress<int>(p => { if (!finished) card.Status = L.T($"İndiriliyor %{p}", $"Downloading {p}%"); }));
+                finished = true;
                 if (IsDisposed) return;
                 app.SetSource(dir, Target); // refreshes the library, which marks this card installed
             }
             catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or InvalidDataException
                                            or UnauthorizedAccessException or NotSupportedException) // a corrupt zip is InvalidDataException
             {
+                finished = true;
                 if (IsDisposed) return;
                 MarkInstalled(card);
                 MessageBox.Show(this, L.T($"\"{item.Title}\" indirilemedi: ", $"Could not download \"{item.Title}\": ") + ex.Message, "Livli", MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -761,7 +766,7 @@ sealed class MainForm : Form
     Label Tab(string text, Action click)
     {
         var l = new Label { Text = text, Font = new Font(Theme.FontName, 17f, FontStyle.Bold), AutoSize = true, Margin = new Padding(0, 0, 18, 0), Cursor = Cursors.Hand };
-        l.Click += (_, _) => click();
+        l.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) click(); }; // see LibraryCard: Click can be lost
         return l;
     }
 
