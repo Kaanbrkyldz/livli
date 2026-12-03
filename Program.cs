@@ -153,6 +153,7 @@ sealed class WallpaperApp : ApplicationContext
     async Task CheckUpdatesQuietlyAsync()
     {
         await Task.Delay(TimeSpan.FromSeconds(10)); // let the wallpaper start first
+        Updater.DeleteOldVersion(); // right after an update the old exe was still running at startup
         try { AvailableUpdate = await Updater.CheckAsync(); }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException) { return; }
         if (AvailableUpdate is not { } u) return;
